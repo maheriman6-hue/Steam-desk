@@ -93,12 +93,62 @@ internal sealed class AppPicker : Form
 
 internal static class AppArtwork
 {
-    public static Task<Bitmap?> Load(WindowsApps.Entry entry) => WindowsApps.Sta(() =>
+    internal static byte[] Encode(Image original, bool program)
+    {
+        // Stay within the existing phone protocol's 128px / 32 KiB limits.
+        foreach (int edge in program ? new[] { 128, 112, 96, 80, 64 } : new[] { 64 })
+        {
+            float scale = (float)edge / Math.Max(original.Width, original.Height);
+            if (program) scale = Math.Min(1, scale);
+            var size = new Size(Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale)));
+            using var resized = program ? new Bitmap(size.Width, size.Height) : new Bitmap(original, size);
+            if (program)
+            {
+                using var g = Graphics.FromImage(resized);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.DrawImage(original, new Rectangle(Point.Empty, size));
+            }
+            using var output = new MemoryStream();
+            resized.Save(output, System.Drawing.Imaging.ImageFormat.Png);
+            if (output.Length <= 32 * 1024) return output.ToArray();
+        }
+        throw new InvalidOperationException("Could not fit the shortcut image.");
+    }
+
+    private static readonly SemaphoreSlim Reads = new(2);
+
+    // Only replace artwork that matches a QuickDeck import, never a user image.
+    public static async Task<byte[]?> Resolve(WindowsApps.Entry entry, string hash)
+    {
+        static bool Matches(byte[] data, string hash) =>
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data)) == hash;
+        await Reads.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            using var full = await Load(entry).ConfigureAwait(false);
+            if (full == null || Math.Max(full.Width, full.Height) <= 64) return null;
+            if (!Matches(Encode(full, true), hash))
+            {
+                using var old = await Load(entry, true).ConfigureAwait(false);
+                if (old == null || !Matches(Encode(old, false), hash)) return null;
+            }
+            using var output = new MemoryStream();
+            full.Save(output, System.Drawing.Imaging.ImageFormat.Png);
+            return output.ToArray();
+        }
+        catch (Exception e) when (e is ExternalException or IOException or ArgumentException or
+            InvalidOperationException or UnauthorizedAccessException) { return null; }
+        finally { Reads.Release(); }
+    }
+
+    public static Task<Bitmap?> Load(WindowsApps.Entry entry, bool legacy = false) => WindowsApps.Sta(() =>
     {
         try
         {
             if (entry.Executable is { } executable)
             {
+                if (!legacy && Jumbo(executable, 0) is { } large) return large;
                 using var icon = Icon.ExtractAssociatedIcon(executable);
                 return icon?.ToBitmap();
             }
@@ -108,6 +158,7 @@ internal static class AppArtwork
             var info = new ShellFileInfo();
             try
             {
+                if (!legacy && Jumbo(null, pidl) is { } large) return large;
                 if (SHGetFileInfo(pidl, 0, ref info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100 | 0x8) == nint.Zero ||
                     info.Icon == nint.Zero) return null;
                 using var icon = Icon.FromHandle(info.Icon);
@@ -122,6 +173,47 @@ internal static class AppArtwork
         catch (Exception error) when (error is ArgumentException or IOException or COMException or
             System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
     });
+
+    // Use the shell's 256px icon list. Some entries only contain a small
+    // legacy icon in a transparent corner, so trim the unused padding.
+    private static Bitmap? Jumbo(string? file, nint pidl)
+    {
+        var info = new ShellFileInfo();
+        uint size = (uint)Marshal.SizeOf<ShellFileInfo>();
+        var result = file == null ? SHGetFileInfo(pidl, 0, ref info, size, 0x4000 | 0x8)
+            : SHGetFileInfo(file, 0, ref info, size, 0x4000);
+        var iid = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+        if (result == 0 || SHGetImageList(4, ref iid, out var list) < 0 || list == 0) return null;
+        try
+        {
+            nint handle = ImageList_GetIcon(list, info.ImageIndex, 1);
+            if (handle == 0) return null;
+            try
+            {
+                using var icon = Icon.FromHandle(handle);
+                using var bitmap = icon.ToBitmap();
+                int left = bitmap.Width, top = bitmap.Height, right = -1, bottom = -1;
+                for (int y = 0; y < bitmap.Height; y++)
+                    for (int x = 0; x < bitmap.Width; x++)
+                        if (bitmap.GetPixel(x, y).A > 0)
+                        {
+                            left = Math.Min(left, x); top = Math.Min(top, y);
+                            right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+                        }
+                if (Math.Max(right - left, bottom - top) < 32) return null;
+                return bitmap.Clone(Rectangle.FromLTRB(left, top, right + 1, bottom + 1), bitmap.PixelFormat);
+            }
+            finally { DestroyIcon(handle); }
+        }
+        finally { Marshal.Release(list); }
+    }
+
+    [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode)]
+    private static extern nint SHGetFileInfo(string path, uint attributes, ref ShellFileInfo info, uint size, uint flags);
+    [DllImport("shell32.dll")]
+    private static extern int SHGetImageList(int kind, ref Guid iid, out nint list);
+    [DllImport("comctl32.dll")]
+    private static extern nint ImageList_GetIcon(nint list, int index, uint flags);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShellFileInfo

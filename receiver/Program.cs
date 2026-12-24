@@ -12,32 +12,31 @@ namespace PCDeck;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         using var singleInstance = new Mutex(true, @"Local\PCDeck.Receiver", out bool first);
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\PCDeck.ShowManager");
         if (!first)
         {
-            activate.Set();
+            if (args is not ["--signin"]) activate.Set();
             return;
         }
-        try { Run(activate); }
+        try { Run(activate, args is ["--signin"]); }
         catch (Exception error) when (error is IOException or CryptographicException or
             JsonException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
-            MessageBox.Show("PC Deck could not start. Check whether TCP port 47800 is available and the PC Deck data folder is accessible.",
-                "PC Deck", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("QuickDeck could not start. Check whether TCP port 47800 is available and the app data folder is accessible.",
+                "QuickDeck", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
-    private static void Run(EventWaitHandle activate)
+    private static void Run(EventWaitHandle activate, bool signIn)
     {
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PC Deck");
         Directory.CreateDirectory(directory);
         using var certificate = Certificate(directory);
-        var starter = DeckStore.Starter();
-        var store = new DeckStore(directory, new Layout(0, [starter]));
+        var store = new DeckStore(directory);
         store.PersistInitial();
         var icons = new IconRegistry(Path.Combine(directory, "icons"));
         var pairing = new Pairing();
@@ -67,7 +66,47 @@ internal static class Program
         app.Map("/deck", server.Serve);
         app.StartAsync().GetAwaiter().GetResult();
 
-        using var tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "PC Deck", Visible = true };
+        using var appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        using var tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "QuickDeck", Visible = true };
+        using var routineStop = new CancellationTokenSource();
+        var triggered = new HashSet<string>();
+        async void RunRoutines(string trigger)
+        {
+            var token = routineStop.Token;
+            foreach (var key in DeckStore.Routines(store.Snapshot, trigger))
+            {
+                if (token.IsCancellationRequested || !triggered.Add(trigger + "/" + key.Id)) continue;
+                try
+                {
+                    if (!await ActionEngine.Execute(key.Actions["tap"], null, token) && !token.IsCancellationRequested)
+                        tray.ShowBalloonTip(5000, key.Title, "Some apps could not open. Check the routine.", ToolTipIcon.Warning);
+                }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+        server.PhoneConnected += () =>
+        {
+            try { dispatch.BeginInvoke(() => RunRoutines("connect")); }
+            catch (InvalidOperationException) { }
+        };
+        store.SignInChanged += enabled =>
+        {
+            try
+            {
+                using var startup = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run");
+                if (enabled) startup.SetValue("QuickDeck", $"\"{Application.ExecutablePath}\" --signin");
+                else startup.DeleteValue("QuickDeck", false);
+                if (startup.GetValue("PC Deck") is string previous &&
+                    previous.EndsWith("PCDeck.Receiver.exe\" --signin", StringComparison.OrdinalIgnoreCase))
+                    startup.DeleteValue("PC Deck", false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                dispatch.BeginInvoke(() => MessageBox.Show("The routine was saved, but Windows could not change QuickDeck startup.",
+                    "QuickDeck", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            }
+        };
         using var menu = new ContextMenuStrip();
         tray.ContextMenuStrip = menu;
         Form? pairingWindow = null;
@@ -90,7 +129,7 @@ internal static class Program
                 string? error = await UsbLink.Map(DeckServer.Port);
                 if (exiting) return;
                 if (error is null) Pair(usb: true);
-                else MessageBox.Show(error, "PC Deck USB", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show(error, "QuickDeck USB", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             finally { preparingUsb = false; }
         }
@@ -126,11 +165,11 @@ internal static class Program
                 deviceMenu.DropDownItems.Add(item);
                 item.Click += (_, _) =>
                 {
-                    if (MessageBox.Show($"Revoke \"{device.Name}\"?", "PC Deck", MessageBoxButtons.YesNo,
+                    if (MessageBox.Show($"Revoke \"{device.Name}\"?", "QuickDeck", MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     try { store.Revoke(device.Id); server.Disconnect(device.Id); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                    { MessageBox.Show("The device list could not be saved.", "PC Deck"); }
+                    { MessageBox.Show("The device list could not be saved.", "QuickDeck"); }
                 };
             }
             if (devices.DropDownItems.Count == 0) devices.DropDownItems.Add("No paired devices").Enabled = false;
@@ -147,7 +186,7 @@ internal static class Program
         }
         catch (Exception error) when (error is SocketException or InvalidOperationException)
         {
-            tray.Text = "PC Deck (manual pairing)";
+            tray.Text = "QuickDeck (manual pairing)";
         }
 
         using var focusWatcher = new System.Windows.Forms.Timer { Interval = 400 };
@@ -176,9 +215,15 @@ internal static class Program
             try { dispatch.BeginInvoke(() => { if (!exiting) OpenManager(); }); }
             catch (InvalidOperationException) { }
         }, null, Timeout.Infinite, executeOnlyOnce: false);
-        try { OpenManager(); Application.Run(); }
+        try
+        {
+            if (signIn) dispatch.BeginInvoke(() => RunRoutines("signin"));
+            else OpenManager();
+            Application.Run();
+        }
         finally
         {
+            routineStop.Cancel();
             activation.Unregister(null);
             pairingWindow?.Dispose();
             tray.Visible = false;
@@ -212,7 +257,7 @@ internal static class Program
         {
             try { obs.SetPassword(password.Text); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
-            { MessageBox.Show("Could not save OBS settings.", "PC Deck"); }
+            { MessageBox.Show("Could not save OBS settings.", "QuickDeck"); }
         }
     }
 
@@ -281,14 +326,14 @@ internal static class Program
             .Select(ip => ip.ToString()).Distinct().Take(8).ToArray();
         if (addresses.Length == 0)
         {
-            MessageBox.Show("Connect this PC to your private network first.", "PC Deck");
+            MessageBox.Show("Connect this PC to your private network first.", "QuickDeck");
             return null;
         }
 
         var (code, expires) = pairing.Open();
         var window = new Form
         {
-            Text = usb ? "Pair PC Deck over USB" : "Pair PC Deck over Wi-Fi", StartPosition = FormStartPosition.CenterScreen,
+            Text = usb ? "Pair QuickDeck over USB" : "Pair QuickDeck over Wi-Fi", StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(380, 448), FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false
         };

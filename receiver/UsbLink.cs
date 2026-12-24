@@ -18,7 +18,7 @@ internal static class UsbLink
             {
                 var columns = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (columns.Length >= 2 && columns[^2] == endpoint)
-                    return columns[^1] == endpoint ? null : "Another USB tunnel already uses the PC Deck port on this phone.";
+                    return columns[^1] == endpoint ? null : "Another USB tunnel already uses the QuickDeck port on this phone.";
             }
             var result = await Run(adb, "-d", "reverse", "--no-rebind", endpoint, endpoint);
             return result.ExitCode == 0 ? null : DescribeError(result.Error);

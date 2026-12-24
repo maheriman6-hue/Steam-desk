@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -9,6 +10,13 @@ using PCDeck;
 
 if (args is ["--record-button-press", var marker])
 {
+    StartupWindow.GetStartupInfoW(out var startup);
+    bool maximized = (startup.Flags & 1) != 0 && startup.ShowWindow == 3;
+    if (maximized != (Path.GetFileName(marker) == "button-pressed.txt"))
+    {
+        File.WriteAllText(marker, "Unexpected startup window state.");
+        return;
+    }
     File.WriteAllText(marker, "Shortcut executed on Windows.");
     return;
 }
@@ -28,6 +36,42 @@ try
     var fingerprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
     var pairing = new Pairing();
     var store = new DeckStore(data);
+    DeckKey App(string name) => new("program", 0, name, null,
+        new() { ["tap"] = new("app", null, null, null, null, null, null, name) });
+    var chrome = App("Chrome");
+    var vscode = App("Microsoft.VisualStudioCode");
+    if (chrome.Menu?.Command(0)?.Keys is not ["Ctrl", "T"] ||
+        vscode.Menu?.Command(0)?.Keys is not ["Ctrl", "Shift", "P"] || App("unknown").Menu != null)
+        throw new Exception("Incorrect app menu selection.");
+    foreach (var id in new[] { "Chrome", "Microsoft.VisualStudioCode", "msedge", "firefox", "excel", "winword" })
+    {
+        var menu = App(id).Menu!;
+        if (Enumerable.Range(0, menu.Lines.Length).Any(i => menu.Command(i) == null) || menu.Command(-1) != null ||
+            menu.Command(menu.Lines.Length) != null) throw new Exception($"Invalid menu for {id}");
+    }
+    var testLayout = Layout.Empty with { Profiles = [Layout.Empty.Profile with { Pages = [new("page", [chrome])] }] };
+    var testStore = new DeckStore(data, testLayout);
+    var testDevice = testStore.Pair("menu test");
+    var customized = App("unknown") with { Menu = new("PCDeckTestOnly", ["Search=Ctrl+F"]) };
+    var saved = JsonSerializer.Serialize(customized, DeckStore.Json);
+    var restored = JsonSerializer.Deserialize<DeckKey>(saved, DeckStore.Json)!;
+    var customStore = new DeckStore(data, Layout.Empty with
+        { Profiles = [Layout.Empty.Profile with { Pages = [new("pg-1", [restored])] }] });
+    if (restored.Menu?.Command(0)?.Keys is not ["Ctrl", "F"] ||
+        customStore.Resolve(testDevice.DeviceId, restored.Id, "m0", 0).Error != "APP_NOT_ACTIVE")
+        throw new Exception("Menu persistence or foreground guard failed.");
+    if (testStore.Resolve(testDevice.DeviceId, chrome.Id, "m0", -1).Error != "REVISION_CONFLICT" ||
+        testStore.Resolve(testDevice.DeviceId, chrome.Id, "m99", 0).Error != "INVALID_INPUT")
+        throw new Exception("Invalid or stale menu command accepted.");
+    File.Delete(Path.Combine(data, "devices.json"));
+    store.PersistInitial();
+    if (new DeckStore(data).Snapshot.Page.Keys.Length != 0) throw new Exception("Expected empty initial grid.");
+    var legacy = Path.Combine(data, "legacy");
+    Directory.CreateDirectory(legacy);
+    new DeckStore(legacy, new Layout(0, [DeckStore.Starter()])).PersistInitial();
+    new DeckStore(legacy).PersistInitial();
+    if (new DeckStore(legacy).Snapshot.Page.Keys.Length != 0 ||
+        !File.Exists(Path.Combine(legacy, "layout.json.starter.bak"))) throw new Exception("Starter migration failed.");
     var mouseEvents = new System.Collections.Concurrent.ConcurrentQueue<(int, int, uint, uint)>();
     var modifiers = new System.Collections.Concurrent.ConcurrentQueue<string>();
     var pointer = new RemotePointer((x, y, amount, flags) => { mouseEvents.Enqueue((x, y, amount, flags)); return true; },
@@ -116,6 +160,7 @@ try
     Check(await Request(otherPhone, "page.open", new { pageId = "missing" }), "result", "UNKNOWN_PAGE");
 
     var reopened = new DeckStore(data);
+    reopened.PersistInitial();
     if (!reopened.Authenticate(firstId, firstToken) || reopened.Snapshot.Revision != 1 ||
         reopened.Snapshot.Profiles[0].Pages[0].Keys[0].Id != key.Id)
         throw new Exception("Receiver data did not survive reloading from disk.");
@@ -201,6 +246,37 @@ try
         for (int attempt = 0; attempt < 30 && !File.Exists(marker); attempt++) await Task.Delay(100, ct);
         if (!File.Exists(marker) || await File.ReadAllTextAsync(marker, ct) != "Shortcut executed on Windows.")
             throw new Exception("The launched program did not write its expected marker.");
+        string first = Path.Combine(data, "routine-1.txt");
+        string last = Path.Combine(data, "routine-2.txt");
+        ActionStep Step(string file) => new(launch with { Arguments = ["--record-button-press", file] }, 0);
+        var routine = new DeckAction("routine", null, null, null, null, null, "manual", Steps: [Step(first), Step(last)]);
+        if (ActionEngine.Valid(routine with { Steps = [] }) ||
+            ActionEngine.Valid(routine with { Steps = [new(routine, 0)] }) ||
+            ActionEngine.Valid(routine with { Steps = Enumerable.Repeat(Step(first), 9).ToArray() }))
+            throw new Exception("Invalid routine accepted.");
+        var startupChanges = new List<bool>();
+        store.SignInChanged += startupChanges.Add;
+        Layout SetRoutine(string trigger)
+        {
+            var edit = button with { Actions = new() { ["tap"] = routine with { Command = trigger } } };
+            return store.UpdateLocal(store.Snapshot.Revision, new(Upsert: edit)).Layout ??
+                throw new Exception("Could not save the routine.");
+        }
+        SetRoutine("signin");
+        if (!DeckStore.Routines(new DeckStore(data).Snapshot, "signin").Any()) throw new Exception("Lost sign-in setting.");
+        if (DeckStore.Routines(SetRoutine("connect"), "connect").Count() != 1 || !startupChanges.SequenceEqual([true, false]))
+            throw new Exception("Routine triggers did not update.");
+        server.Publish(SetRoutine("manual"));
+        Check(await Read(fresh), "layout");
+        var result = await Request(fresh, "input", new { keyId = button.Id, gesture = "tap" });
+        Check(result, "result");
+        if (!result.GetProperty("payload").GetProperty("ok").GetBoolean()) throw new Exception("Routine launch failed.");
+        for (int i = 0; i < 60 && (!File.Exists(first) || !File.Exists(last)); i++) await Task.Delay(100, ct);
+        if (!File.Exists(first) || !File.Exists(last) ||
+            new[] { first, last }.Any(path => File.ReadAllText(path) != "Shortcut executed on Windows."))
+            throw new Exception("Routine skipped a program or changed its window state.");
+        Console.WriteLine("Confirmed Windows received SW_MAXIMIZE for the direct phone tap only.");
+        Console.WriteLine("Passed routine validation, trigger changes, saved settings and two launches from one tap.");
         fresh.Abort();
     }
 
@@ -318,13 +394,21 @@ try
 finally
 {
     // Remove only the three files the check can write.
-    foreach (var file in new[] { "layout.json", "devices.json", "layout.json.tmp", "devices.json.tmp", "button-pressed.txt" })
+    foreach (var file in new[] { "layout.json", "devices.json", "layout.json.tmp", "devices.json.tmp", "button-pressed.txt",
+        "routine-1.txt", "routine-2.txt" })
         File.Delete(Path.Combine(data, file));
     var iconFolder = Path.Combine(data, "icons");
     if (Directory.Exists(iconFolder))
     {
         foreach (var icon in Directory.EnumerateFiles(iconFolder, "*.png")) File.Delete(icon);
         Directory.Delete(iconFolder);
+    }
+    var legacyFolder = Path.Combine(data, "legacy");
+    if (Directory.Exists(legacyFolder))
+    {
+        File.Delete(Path.Combine(legacyFolder, "layout.json"));
+        File.Delete(Path.Combine(legacyFolder, "layout.json.starter.bak"));
+        Directory.Delete(legacyFolder);
     }
     Directory.Delete(data);
 }
@@ -334,4 +418,17 @@ static void Check(JsonElement envelope, string type, string? code = null)
     if (envelope.GetProperty("type").GetString() != type ||
         (code is not null && envelope.GetProperty("payload").GetProperty("errorCode").GetString() != code))
         throw new Exception($"Expected {type} with code {code}.");
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct StartupWindow
+{
+    public uint Size;
+    public nint Reserved, Desktop, Title;
+    public uint X, Y, Width, Height, Columns, Rows, Fill, Flags;
+    public ushort ShowWindow, ReservedSize;
+    public nint ReservedData, Input, Output, Error;
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    internal static extern void GetStartupInfoW(out StartupWindow startup);
 }

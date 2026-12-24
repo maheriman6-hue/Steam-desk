@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace PCDeck;
 
-internal sealed class DeckManager : Form
+internal sealed partial class DeckManager : Form
 {
     private readonly DeckStore store;
     private readonly IconRegistry icons;
@@ -25,42 +25,13 @@ internal sealed class DeckManager : Form
         this.icons = icons;
         this.publish = publish;
         layout = store.Snapshot;
-        Text = "PC Deck";
-        ClientSize = new Size(920, 566);
-        MinimumSize = new Size(780, 455);
+        Text = "QuickDeck";
+        FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10);
-
-        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(14) };
-        shell.RowStyles.Add(new(SizeType.Absolute, 49));
-        shell.RowStyles.Add(new(SizeType.Absolute, 52));
-        shell.RowStyles.Add(new(SizeType.Absolute, 52));
-        shell.RowStyles.Add(new(SizeType.Percent, 100));
-        shell.RowStyles.Add(new(SizeType.Absolute, 35));
-        var connect = Bar();
-        connect.Controls.AddRange([
-            Button("Pair over Wi-Fi", pairWifi), Button("Pair over USB", pairUsb),
-            Button("Show on phone", () => Apply(new(Selection: Editing()))),
-            Button("Add starter preset", AddStarter), Button("Exit receiver", exit)
-        ]);
-        var preset = Bar();
-        preset.Controls.AddRange([
-            Caption("Preset"), profiles, Button("New", () => EditProfile(true)), Button("Rename / app", () => EditProfile(false)),
-            Button("Remove", RemoveProfile), Caption("Grid"), grids
-        ]);
-        grids.Width = 90;
-        var page = Bar();
-        page.Controls.AddRange([
-            Caption("Page"), pages, Button("New page", () => EditPage(true, false)),
-            Button("New folder", () => EditPage(true, true)), Button("Rename", () => EditPage(false, false)),
-            Button("Remove", RemovePage)
-        ]);
-        shell.Controls.Add(connect, 0, 0);
-        shell.Controls.Add(preset, 0, 1);
-        shell.Controls.Add(page, 0, 2);
-        shell.Controls.Add(buttons, 0, 3);
-        shell.Controls.Add(status, 0, 4);
-        Controls.Add(shell);
+        ClientSize = new Size(1070, 720);
+        MinimumSize = new Size(820, 590);
+        BuildWorkspace(pairWifi, pairUsb, exit);
         profiles.SelectedIndexChanged += (_, _) => { if (!rendering) Render(Profile().Id, null); };
         pages.SelectedIndexChanged += (_, _) => { if (!rendering) RenderGrid(); };
         grids.SelectionChangeCommitted += (_, _) =>
@@ -80,12 +51,10 @@ internal sealed class DeckManager : Form
         Render(layout.Profile.Id, layout.Page.Id);
     }
 
-    private static FlowLayoutPanel Bar() => new() { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true };
-    private static Label Caption(string name) => new() { Text = name, AutoSize = true, Margin = new Padding(6, 12, 4, 0) };
-    private static ComboBox Picker() => new() { Width = 175, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(3, 7, 6, 0) };
+    private static ComboBox Picker() => new DeckPicker();
     private static Button Button(string title, Action action)
     {
-        var button = new Button { Text = title, AutoSize = true, Height = 33, Margin = new Padding(3, 4, 4, 0) };
+        var button = new MotionButton { Text = title, AutoSize = true, Height = 33, Margin = new Padding(3, 4, 4, 0) };
         button.Click += (_, _) => action();
         return button;
     }
@@ -142,26 +111,64 @@ internal sealed class DeckManager : Form
         {
             int index = slot;
             var key = page.Keys.FirstOrDefault(item => item.Slot == index);
-            var tile = Button(key is null ? "+ Add" : key.Title, () => EditKey(index));
-            tile.Dock = DockStyle.Fill;
-            tile.AutoSize = false;
+            var tile = new DeckControl(key?.Title ?? "", DeckStyle.Key)
+            {
+                Dock = DockStyle.Fill, Margin = new Padding(6), AllowDrop = key == null,
+                HasMenu = key?.Menu != null && !key.Actions.ContainsKey("double") && !key.Actions.ContainsKey("down")
+            };
+            tile.Click += (_, _) => EditKey(index);
+            ConnectTile(tile, key, index);
             if (key?.Icon is { } icon)
             {
                 tile.Image = ReadArtwork(icon);
-                if (tile.Image is { } artwork)
+                if (tile.Image != null)
                 {
-                    tile.TextImageRelation = TextImageRelation.ImageAboveText;
-                    tile.Disposed += (_, _) => artwork.Dispose();
+                    tile.Disposed += (_, _) => tile.Image?.Dispose();
+                    if (key.Actions["tap"] is { Type: "app" or "launch" } app)
+                        RefreshAppIcon(tile, new(key.Title, app.Type == "app" ? app.Target : null,
+                            app.Type == "launch" ? app.Path : null), icon[4..]);
                 }
-                else if (!icon.StartsWith("png:", StringComparison.Ordinal)) tile.Text = icon + Environment.NewLine + key.Title;
+                else if (!icon.StartsWith("png:", StringComparison.Ordinal)) tile.Symbol = icon;
             }
+            if (key != null && tile.Image == null && string.IsNullOrWhiteSpace(tile.Symbol))
+                tile.Symbol = key.Actions["tap"].Type switch
+                {
+                    "routine" or "media" => "▶", "launch" or "app" => "\uE8A7",
+                    "url" => "\uE774", "hotkey" => "\uE765", "text" => "\uE8D2",
+                    "volume" => "\uE767", "obs" => "\uE714", "navigate" => "\uE8B7",
+                    _ => "\uE8FD"
+                };
             tile.AccessibleName = key is null ? $"Add shortcut in position {slot + 1}" : $"Edit {key.Title}";
             buttons.Controls.Add(tile, slot % size.Cols, slot / size.Cols);
         }
         buttons.ResumeLayout();
+        ArrangeKeys();
+        ShowDetails(null, -1);
+        pageNumber.Text = $"{pages.SelectedIndex + 1} / {pages.Items.Count}";
+        earlier.Enabled = pages.SelectedIndex > 0;
+        later.Enabled = pages.SelectedIndex + 1 < pages.Items.Count;
         status.Text = layout.Profile.Id == Profile().Id && layout.Page.Id == page.Id
-            ? "This page is displayed on connected phones. Select a tile to edit it."
+            ? "Active page on connected phones"
             : "Previewing a different page. Choose Show on phone to activate it.";
+    }
+
+    private readonly Dictionary<(string?, string?, string), Task<byte[]?>> artworkCache = new();
+
+    private async void RefreshAppIcon(DeckControl tile, WindowsApps.Entry app, string hash)
+    {
+        var id = (app.Id, app.Executable, hash);
+        if (!artworkCache.TryGetValue(id, out var task))
+        {
+            if (artworkCache.Count >= 128) artworkCache.Clear();
+            artworkCache[id] = task = AppArtwork.Resolve(app, hash);
+        }
+        var png = await task;
+        if (tile.IsDisposed || png == null) return;
+        using var input = new MemoryStream(png);
+        using var image = Image.FromStream(input);
+        var old = tile.Image;
+        tile.Image = new Bitmap(image);
+        old?.Dispose();
     }
 
     private Bitmap? ReadArtwork(string reference)
@@ -172,7 +179,7 @@ internal sealed class DeckManager : Form
             if (icons.Get(reference[4..]) is not { } encoded) return null;
             using var input = new MemoryStream(Convert.FromBase64String(encoded));
             using var bitmap = Image.FromStream(input);
-            return new Bitmap(bitmap, new Size(30, 30));
+            return new Bitmap(bitmap);
         }
         catch (Exception error) when (error is IOException or ArgumentException or FormatException) { return null; }
     }
@@ -195,7 +202,7 @@ internal sealed class DeckManager : Form
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            status.Text = "Windows could not save this change. Check the PC Deck data folder.";
+            status.Text = "Windows could not save this change. Check the QuickDeck data folder.";
         }
         return false;
     }
@@ -262,15 +269,17 @@ internal sealed class DeckManager : Form
             Apply(new(Page: new(Page().Id, null, null, Remove: true)), selection);
     }
 
-    private void EditKey(int slot)
+    private void EditKey(int slot, string? actionType = null)
     {
         RefreshSnapshot();
         var profile = Profile();
         if (slot >= profile.Grid.Cols * profile.Grid.Rows) return;
         var target = Editing();
         var key = Page().Keys.FirstOrDefault(item => item.Slot == slot);
+        if (actionType != null && key != null) return;
         long revision = layout.Revision;
         using var dialog = new ShortcutEditor(layout, target, slot, key, icons);
+        if (actionType != null) dialog.SelectAction(actionType);
         switch (dialog.ShowDialog(this))
         {
             case DialogResult.OK:

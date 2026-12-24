@@ -1,4 +1,3 @@
-using System.Drawing.Imaging;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -26,6 +25,10 @@ internal sealed class ShortcutEditor : Form
     private readonly Label appLabel = new() { AutoSize = true };
     private readonly Button capture = new() { Text = "Record shortcut…", AutoSize = true, Height = 30 };
     private string? appId;
+    private AppMenu? customMenu;
+    private string? menuTarget;
+    private DeckAction? routine;
+    private readonly Label routineSummary = new() { Width = 440, Height = 54 };
     private string? suggestedTitle;
     private bool artworkPending;
     private int appSelection;
@@ -41,6 +44,9 @@ internal sealed class ShortcutEditor : Form
         this.existing = existing;
         this.icons = icons;
         previous = existing?.Actions.GetValueOrDefault("tap");
+        routine = previous?.Type == "routine" ? previous : null;
+        customMenu = existing?.Menu;
+        menuTarget = previous?.Path ?? previous?.Target;
         appId = previous?.Type == "app" ? previous.Target : null;
         appLabel.Text = appId is null ? "" : "Installed app: " + (existing?.Title ?? appId);
         destinations = layout.Profiles.SelectMany(profile => profile.Pages.Select(page =>
@@ -72,7 +78,20 @@ internal sealed class ShortcutEditor : Form
         pickApp.Click += async (_, _) => await ChooseInstalledApp();
         capture.Click += (_, _) => RecordKeys();
         launchTools.Controls.AddRange([pickApp, Button("Browse for .exe…", () => _ = BrowseExecutable())]);
-        config.Controls.AddRange([Label("Action"), action, launchTools, appLabel, detailLabel, detail, options, capture]);
+        var menuButton = Button("Double-tap shortcuts…", EditMenu);
+        var routineButton = Button("Choose apps and trigger…", () =>
+        {
+            using var editor = new RoutineEditor(layout, routine);
+            if (editor.ShowDialog(this) != DialogResult.OK) return;
+            routine = editor.Result;
+            if (string.IsNullOrWhiteSpace(title.Text)) title.Text = "Start my day";
+            if (string.IsNullOrWhiteSpace(glyph.Text) && image == null) glyph.Text = "▶";
+            ShowRoutine();
+        });
+        action.SelectedIndexChanged += (_, _) => routineButton.Visible = routineSummary.Visible = Type == "routine";
+        action.SelectedIndexChanged += (_, _) => menuButton.Visible = Type == "launch";
+        config.Controls.AddRange([Label("Action"), action, launchTools, menuButton, routineButton, routineSummary,
+            appLabel, detailLabel, detail, options, capture]);
         simpleTab.Controls.Add(config);
         var advancedTab = new TabPage("Advanced actions") { Padding = new Padding(6) };
         var advancedExample = new Label { Text = "JSON bindings for tap, double, hold, or down.", Dock = DockStyle.Top, Height = 28 };
@@ -103,6 +122,7 @@ internal sealed class ShortcutEditor : Form
         var types = new DeckManager.Choice[]
         {
             new("hotkey", "Keyboard shortcut"), new("text", "Type text"), new("launch", "Open program"),
+            new("routine", "Routine • Open a group of apps"),
             new("url", "Open website"), new("media", "Media key"), new("navigate", "Open page"),
             new("volume", "Change volume or mute"), new("obs", "OBS Studio"), new("advanced", "Multi-action / random / gestures")
         };
@@ -116,6 +136,13 @@ internal sealed class ShortcutEditor : Form
         if (existing?.Actions.Count > 1) tabs.SelectedTab = advancedTab;
     }
 
+    internal void SelectAction(string type)
+    {
+        if (existing != null) return;
+        var choice = action.Items.OfType<DeckManager.Choice>().FirstOrDefault(item => item.Id == type);
+        if (choice != null) action.SelectedItem = choice;
+    }
+
     private string Type => ((DeckManager.Choice)action.SelectedItem!).Id;
     private static Label Label(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(3, 5, 3, 0) };
     private static Button Button(string text, Action handler)
@@ -123,6 +150,17 @@ internal sealed class ShortcutEditor : Form
         var button = new Button { Text = text, Height = 30, AutoSize = true };
         button.Click += (_, _) => handler();
         return button;
+    }
+
+    private void ShowRoutine()
+    {
+        routineSummary.Text = routine?.Steps is not { } steps ? "Select one or more apps to launch together." :
+            $"{steps.Length} app(s) · " + (routine.Command switch
+            {
+                "signin" => "Tap or Windows sign-in",
+                "connect" => "Tap or first phone connection",
+                _ => "Tap to run"
+            }) + Environment.NewLine + string.Join(", ", steps.Select(s => s.Action.Text ?? s.Action.Target ?? s.Action.Path));
     }
 
     private void ConfigureAction()
@@ -151,6 +189,10 @@ internal sealed class ShortcutEditor : Form
         if (Type == "launch" && appId is not null) detail.Visible = detailLabel.Visible = false;
         switch (Type)
         {
+            case "routine":
+                detail.Visible = detailLabel.Visible = false;
+                ShowRoutine();
+                break;
             case "media":
                 detail.Visible = detailLabel.Visible = false;
                 SetOptions([new("play", "Play / pause"), new("next", "Next track"), new("previous", "Previous track"),
@@ -189,8 +231,49 @@ internal sealed class ShortcutEditor : Form
         if (choices.Length > 0) options.SelectedIndex = Math.Max(0, Array.FindIndex(choices, item => item.Id == selected));
     }
 
+    private void EditMenu()
+    {
+        var current = MakeAction();
+        string? target = current.Path ?? current.Target;
+        var preset = AppMenu.For(current, suggestedTitle ?? title.Text);
+        var menu = target == menuTarget ? customMenu ?? preset : preset;
+        using var dialog = new Form { Text = "Double-tap shortcuts", ClientSize = new Size(480, 450),
+            StartPosition = FormStartPosition.CenterParent, Font = Font, MinimizeBox = false, MaximizeBox = false };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        var process = new TextBox { Width = 430, MaxLength = 100,
+            Text = menu?.Process ?? Path.GetFileNameWithoutExtension(current.Path) ?? "" };
+        var lines = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true,
+            Width = 430, Height = 250, Lines = menu?.Lines ?? [] };
+        var message = new Label { Width = 435, Height = 36, Text = "Only works while this process is in front. Save the shortcut afterwards." };
+        var buttons = new FlowLayoutPanel { Width = 440, Height = 42 };
+        buttons.Controls.AddRange([Button("Use menu", () =>
+        {
+            var name = process.Text.Trim();
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            var edited = new AppMenu(name, lines.Lines.Select(l => l.Trim()).Where(l => l.Length > 0).ToArray());
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                edited.Lines.Length is 0 or > 24)
+            { message.Text = "Enter a process name and 1 to 24 commands."; return; }
+            for (int i = 0; i < edited.Lines.Length; i++)
+                if (edited.Command(i) is null) { message.Text = $"Check command {i + 1}. Example: New tab=Ctrl+T"; return; }
+            customMenu = edited;
+            menuTarget = target;
+            dialog.Close();
+        }), Button("Restore preset", () =>
+        {
+            process.Text = preset?.Process ?? Path.GetFileNameWithoutExtension(current.Path) ?? "";
+            lines.Lines = preset?.Lines ?? [];
+        }), Button("Cancel", dialog.Close)]);
+        panel.Controls.AddRange([Label("Windows process name (for example, chrome.exe)"), process,
+            Label("One command per line, such as New tab=Ctrl+T"), lines, message, buttons]);
+        dialog.Controls.Add(panel);
+        dialog.ShowDialog(this);
+    }
+
     private void Save()
     {
+        if (tabs.SelectedIndex == 0 && Type == "routine" && routine == null)
+        { error.Text = "Choose apps for this routine first."; return; }
         if (artworkPending) { error.Text = "Wait for the app icon to load."; return; }
         if (string.IsNullOrWhiteSpace(title.Text)) { error.Text = "Enter a button title."; return; }
         Dictionary<string, DeckAction>? bindings;
@@ -211,18 +294,27 @@ internal sealed class ShortcutEditor : Form
                 (item.Value.Type == "navigate" && !destinations.Any(page => page.Id == item.Value.Target))))
         { error.Text = "Check the action and its settings before saving."; return; }
 
+        if (bindings["tap"] is { Type: "routine", Command: "signin" } && previous?.Command != "signin" &&
+            MessageBox.Show(this, "Start QuickDeck and open this routine’s apps whenever you sign in to Windows?",
+                "Enable sign-in routine", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         if (png is not null && image is not null)
         {
             try
             {
                 if (!icons.Put(image[4..], Convert.ToBase64String(png)))
-                { error.Text = "PC Deck could not store that image or the icon library is full."; return; }
+                { error.Text = "QuickDeck could not store that image or the icon library is full."; return; }
             }
             catch (Exception storageError) when (storageError is IOException or UnauthorizedAccessException)
             { error.Text = "Windows could not save the icon."; return; }
         }
         Shortcut = new(existing?.Id ?? Guid.NewGuid().ToString("N"), slot, title.Text.Trim(),
             image ?? (glyph.Text.Trim().Length > 0 ? glyph.Text.Trim() : null), bindings);
+        var tap = bindings["tap"];
+        if (tap.Type is "app" or "launch" && customMenu != null && (tap.Path ?? tap.Target) == menuTarget)
+            Shortcut = Shortcut with { Menu = customMenu };
+        else if (tap.Type == "app" && suggestedTitle != null)
+            Shortcut = Shortcut with { Menu = AppMenu.For(tap, suggestedTitle) };
         DialogResult = DialogResult.OK;
     }
 
@@ -235,6 +327,7 @@ internal sealed class ShortcutEditor : Form
         if (Type == "volume" && target?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true) target = target[..^4];
         return Type switch
         {
+            "routine" => routine!,
             "hotkey" => new(Type, value.Split(['+', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 null, null, null, null, null),
             "text" => new(Type, null, value.ReplaceLineEndings("\n"), null, null, null, null),
@@ -307,7 +400,7 @@ internal sealed class ShortcutEditor : Form
         try
         {
             using var bitmap = await AppArtwork.Load(app);
-            if (!IsDisposed && request == appSelection && Type == "launch" && bitmap is not null) SetArtwork(bitmap);
+            if (!IsDisposed && request == appSelection && Type == "launch" && bitmap is not null) SetArtwork(bitmap, true);
         }
         finally
         {
@@ -365,14 +458,9 @@ internal sealed class ShortcutEditor : Form
         { error.Text = "Windows could not open that image."; }
     }
 
-    private void SetArtwork(Image original)
+    private void SetArtwork(Image original, bool program = false)
     {
-        float scale = Math.Min(64f / original.Width, 64f / original.Height);
-        using var resized = new Bitmap(original,
-            new Size(Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale))));
-        using var output = new MemoryStream();
-        resized.Save(output, ImageFormat.Png);
-        png = output.ToArray();
+        png = AppArtwork.Encode(original, program);
         image = "png:" + Convert.ToHexStringLower(SHA256.HashData(png));
         UpdateIconLabel();
     }

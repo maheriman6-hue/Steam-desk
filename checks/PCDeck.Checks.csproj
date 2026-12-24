@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../receiver/ActionEngine.cs" Link="ActionEngine.cs" />
+    <Compile Include="../receiver/AppMenu.cs" Link="AppMenu.cs" />
     <Compile Include="../receiver/WindowsApps.cs" Link="WindowsApps.cs" />
     <Compile Include="../receiver/RemotePointer.cs" Link="RemotePointer.cs" />
     <Compile Include="../receiver/WindowsModules.cs" Link="WindowsModules.cs" />

@@ -39,6 +39,9 @@ internal static class ActionEngine
         "obs" => action.Command == "record" ||
             (action.Command is "scene" or "input-mute" && action.Target is { Length: > 0 and <= 120 } &&
                 !action.Target.Any(char.IsControl)),
+        "routine" => !nested && action.Command is "manual" or "signin" or "connect" &&
+            action.Steps is { Length: >= 1 and <= 8 } &&
+            action.Steps.All(step => step is { DelayMs: 0, Action.Type: "app" or "launch" } && Valid(step.Action, true)),
         "multi" => !nested && action.Steps is { Length: >= 1 and <= 8 } &&
             action.Steps.All(step => step is not null && step.DelayMs is >= 0 and <= 5_000 && Valid(step.Action, true)) &&
             action.Steps.Sum(step => step.DelayMs) <= 15_000,
@@ -56,7 +59,7 @@ internal static class ActionEngine
     private static IEnumerable<DeckAction> Launches(DeckAction action)
     {
         if (action.Type == "launch") yield return action;
-        if (action.Type == "multi")
+        if (action.Type is "multi" or "routine")
             foreach (var step in action.Steps!)
                 foreach (var launch in Launches(step.Action)) yield return launch;
         if (action.Type == "random")
@@ -64,9 +67,27 @@ internal static class ActionEngine
                 foreach (var launch in Launches(choice)) yield return launch;
     }
 
-    public static async Task<bool> Execute(DeckAction action, ObsModule? obs, CancellationToken ct)
+    public static async Task<bool> Execute(DeckAction action, ObsModule? obs, CancellationToken ct, bool maximize = false)
     {
         ct.ThrowIfCancellationRequested();
+        if (action.Type == "routine")
+        {
+            if (action.Steps is not { Length: >= 1 and <= 8 } ||
+                action.Steps.Any(step => step?.Action?.Type is not ("launch" or "app"))) return false;
+            bool complete = true;
+            foreach (var step in action.Steps)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!Valid(step.Action, true) || !await Execute(step.Action, obs, ct)) complete = false;
+                }
+                catch (Exception e) when (e is System.Runtime.InteropServices.COMException or
+                    System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+                { complete = false; }
+            }
+            return complete;
+        }
         if (action.Type == "multi")
         {
             foreach (var step in action.Steps!)
@@ -78,11 +99,11 @@ internal static class ActionEngine
         }
         if (action.Type == "random") return await Execute(action.Choices![Random.Shared.Next(action.Choices.Length)], obs, ct);
         if (action.Type == "obs") return obs is not null && await obs.Run(action, ct);
-        if (action.Type == "app") return await WindowsApps.Open(action.Target!);
-        return Run(action);
+        if (action.Type == "app") return await WindowsApps.Open(action.Target!, maximize, ct);
+        return Run(action, maximize, ct);
     }
 
-    public static bool Run(DeckAction action)
+    public static bool Run(DeckAction action, bool maximize = false, CancellationToken ct = default)
     {
         try
         {
@@ -93,7 +114,7 @@ internal static class ActionEngine
                 "media" => Chord([Media[action.Command!]]),
                 "volume" => WindowsVolume.Change(action.Target, action.Level, action.Step, action.Command == "mute") is not null,
                 "url" => Open(new(action.Url!) { UseShellExecute = true }),
-                "launch" => Launch(action),
+                "launch" => Launch(action, maximize, ct),
                 _ => false
             };
         }
@@ -123,16 +144,24 @@ internal static class ActionEngine
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    private static bool Launch(DeckAction action)
+    private static bool Launch(DeckAction action, bool maximize, CancellationToken ct)
     {
         if (!IsLocalExecutable(action.Path!)) return false;
+        long request = maximize ? WindowsApps.BeginActivation() : 0;
+        // Explicit arguments may request a specific file or operation.
+        if (maximize && action.Arguments is not { Length: > 0 } &&
+            WindowsApps.ActivateExisting(action.Path, null, ct, request)) return true;
         var info = new ProcessStartInfo(action.Path!)
         {
             UseShellExecute = false,
+            WindowStyle = maximize ? ProcessWindowStyle.Maximized : ProcessWindowStyle.Normal,
             WorkingDirectory = Path.GetDirectoryName(action.Path!)!
         };
         foreach (var argument in action.Arguments ?? []) info.ArgumentList.Add(argument);
-        return Open(info);
+        using var process = Process.Start(info);
+        if (process == null) return false;
+        if (maximize) _ = WindowsApps.ActivateWhenReady(process.Id, action.Path, null, ct, request);
+        return true;
     }
 
     private static ushort VirtualKey(string? name)

@@ -10,6 +10,7 @@ namespace PCDeck;
 internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, string, Task<bool>> approve, IconRegistry? icons = null, ObsModule? obs = null, RemotePointer? pointerInput = null)
 {
     public const int Port = 47800;
+    public event Action? PhoneConnected;
     private const int MaxMessage = 128 * 1024;
     private readonly ConcurrentDictionary<Connection, string> authenticated = new();
     private readonly SemaphoreSlim approvalGate = new(1);
@@ -97,6 +98,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                     await session.Send("welcome", id, new { pcName = Environment.MachineName, store.Snapshot.Revision, trackpad = true, quickEdit = true });
                     // Covers layout edits made while welcome and registration race.
                     await session.Send("layout", Guid.NewGuid().ToString("N"), store.Snapshot);
+                    PhoneConnected?.Invoke();
                     continue;
                 }
 
@@ -120,7 +122,8 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 {
                     var keyId = ReadString(payload, "keyId", 64);
                     var gesture = ReadString(payload, "gesture", 8);
-                    if (keyId is null || gesture is not ("tap" or "double" or "hold" or "down" or "up"))
+                    if (keyId is null || gesture is null ||
+                        (gesture is not ("tap" or "double" or "hold" or "down" or "up") && !gesture.StartsWith('m')))
                         await session.Result(id, "INVALID_INPUT");
                     else if (gesture == "up")
                     {
@@ -129,7 +132,9 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                     }
                     else
                     {
-                        var outcome = store.Resolve(deviceId, keyId, gesture);
+                        long? revision = payload.TryGetProperty("revision", out var rev) &&
+                            rev.ValueKind == JsonValueKind.Number && rev.TryGetInt64(out var value) ? value : null;
+                        var outcome = store.Resolve(deviceId, keyId, gesture, revision);
                         if (outcome.Layout is { } updated) Publish(updated);
                         if (outcome.Action is null) await session.Result(id, outcome.Error);
                         else if (gesture == "down")
@@ -198,7 +203,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     {
         try
         {
-            bool ok = await ActionEngine.Execute(action, obs, session.Token);
+            bool ok = await ActionEngine.Execute(action, obs, session.Token, maximize: true);
             await session.Result(id, ok ? null : "ACTION_FAILED");
             if (ok && action.Type == "volume" && WindowsVolume.Change(action.Target) is { } state)
             {

@@ -42,8 +42,12 @@ class MainActivity : ComponentActivity() {
 
 private val deckColors = darkColorScheme(
     primary = Color(0xFFC9F36B), onPrimary = Color(0xFF202D0A),
-    secondary = Color(0xFFBDD3A2), background = Color(0xFF101410),
-    surface = Color(0xFF171D17), onSurface = Color(0xFFE5EDE1),
-    surfaceVariant = Color(0xFF242D24), onSurfaceVariant = Color(0xFFBFCBB9),
-    outline = Color(0xFF75816F), error = Color(0xFFFFB4AA),
+    primaryContainer = Color(0xFF384929), onPrimaryContainer = Color(0xFFDAF9A0),
+    secondary = Color(0xFFC9F36B), onSecondary = Color(0xFF202D0A),
+    secondaryContainer = Color(0xFF39482D), onSecondaryContainer = Color(0xFFC9F36B),
+    background = Color(0xFF242529), onBackground = Color(0xFFF5F6F8),
+    surface = Color(0xFF1D1E21), onSurface = Color(0xFFF5F6F8),
+    surfaceContainer = Color(0xFF1D1E21), surfaceContainerHigh = Color(0xFF303136),
+    surfaceVariant = Color(0xFF34363B), onSurfaceVariant = Color(0xFFB7BBC4),
+    outline = Color(0xFF767A83), outlineVariant = Color(0xFF484A50), error = Color(0xFFFFA59D),
 )

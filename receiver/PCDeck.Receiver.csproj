@@ -2,6 +2,12 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
+    <AssemblyName>QuickDeck</AssemblyName>
+    <RootNamespace>PCDeck</RootNamespace>
+    <Product>QuickDeck</Product>
+    <AssemblyTitle>QuickDeck</AssemblyTitle>
+    <Description>QuickDeck</Description>
+    <ApplicationIcon>PCDeck.ico</ApplicationIcon>
     <Version>0.3.0</Version>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>

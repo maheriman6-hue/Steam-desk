@@ -52,7 +52,7 @@ fun Scanner(onCode: (String) -> Unit, onBack: () -> Unit) {
     ) {
         TextButton(onClick = onBack) { Text("Back to connection") }
         Text("Scan pairing code", style = MaterialTheme.typography.headlineMedium)
-        Text("Choose Pair over Wi-Fi or Pair over USB in PC Deck on Windows.")
+        Text("Choose Pair over Wi-Fi or Pair over USB in QuickDeck on Windows.")
         when {
             !granted -> Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
             failed -> Text("Camera unavailable. Use the manual pairing details from the receiver.")

@@ -14,7 +14,10 @@ internal record DeckAction(string Type, string[]? Keys, string? Text, string? Pa
     string[]? Arguments, string? Url, string? Command, string? Target = null,
     int? Level = null, int? Step = null, ActionStep[]? Steps = null, DeckAction[]? Choices = null);
 internal record ActionStep(DeckAction Action, int DelayMs);
-internal record DeckKey(string Id, int Slot, string Title, string? Icon, Dictionary<string, DeckAction> Actions);
+internal record DeckKey(string Id, int Slot, string Title, string? Icon, Dictionary<string, DeckAction> Actions)
+{
+    public AppMenu? Menu { get; init; } = AppMenu.For(Actions?.GetValueOrDefault("tap"), Title);
+}
 internal record Page(string Id, DeckKey[] Keys, string? Name = null, string? ParentId = null);
 internal record Profile(string Id, string Name, string? MatchProcess, Grid Grid, Page[] Pages);
 internal record Layout(long Revision, Profile[] Profiles, string? ActiveProfileId = null, string? ActivePageId = null)
@@ -50,11 +53,34 @@ internal sealed class DeckStore(string directory, Layout? initial = null)
     public void PersistInitial()
     {
         lock (gate)
-            if (!File.Exists(Path.Combine(directory, "layout.json")))
-                Write("layout.json", JsonSerializer.SerializeToUtf8Bytes(layout, Json));
+        {
+            var path = Path.Combine(directory, "layout.json");
+            if (File.Exists(path))
+            {
+                // Older versions saved a generated preset before the first edit.
+                if (layout.Revision != 0 || layout.Profiles.Length != 1 ||
+                    layout.Profile.Pages.Length != 1 || layout.Profile.Name != "Starter shortcuts") return;
+                var preset = Starter();
+                var page = preset.Pages[0];
+                if (layout.Page.Keys.Length != page.Keys.Length) return;
+                var keys = page.Keys.Select((key, i) => key with { Id = layout.Page.Keys[i].Id }).ToArray();
+                var expected = new Layout(0, [preset with { Id = layout.Profile.Id,
+                    Pages = [page with { Id = layout.Page.Id, Keys = keys }] }]);
+                if (!File.ReadAllBytes(path).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(expected, Json))) return;
+                var backup = path + ".starter.bak";
+                if (!File.Exists(backup)) File.Copy(path, backup);
+                layout = Layout.Empty;
+            }
+            Write("layout.json", JsonSerializer.SerializeToUtf8Bytes(layout, Json));
+        }
     }
 
     public Layout Snapshot { get { lock (gate) return layout; } }
+    public event Action<bool>? SignInChanged;
+
+    public static IEnumerable<DeckKey> Routines(Layout snapshot, string trigger) =>
+        snapshot.Profiles.SelectMany(p => p.Pages).SelectMany(p => p.Keys)
+            .Where(k => k.Actions.GetValueOrDefault("tap") is { Type: "routine" } routine && routine.Command == trigger);
     public PairedDevice[] Devices { get { lock (gate) return devices; } }
     public bool IsPaired(string id) { lock (gate) return devices.Any(device => device.Id == id); }
 
@@ -191,7 +217,11 @@ internal sealed class DeckStore(string directory, Layout? initial = null)
         {
             var template = layout.Profiles.SelectMany(profile => profile.Pages).SelectMany(page => page.Keys)
                 .FirstOrDefault(key => key.Id == source);
-            return template is null ? null : new(Upsert: template with { Id = id, Slot = slot, Title = edit.Title! });
+            if (template == null) return null;
+            var actions = template.Actions.ToDictionary();
+            if (actions.GetValueOrDefault("tap") is { Type: "routine" } routine)
+                actions["tap"] = routine with { Command = "manual" };
+            return new(Upsert: template with { Id = id, Slot = slot, Title = edit.Title!, Actions = actions });
         }
         if (edit.Action is not { } action || action.Type is not ("hotkey" or "text" or "url" or "media") ||
             !ActionEngine.Valid(action)) return null;
@@ -250,13 +280,23 @@ internal sealed class DeckStore(string directory, Layout? initial = null)
             ], "Home")]);
     }
 
-    public (Layout? Layout, string? Error, DeckAction? Action) Resolve(string deviceId, string keyId, string gesture)
+    public (Layout? Layout, string? Error, DeckAction? Action) Resolve(string deviceId, string keyId, string gesture, long? revision = null)
     {
         lock (gate)
         {
             if (!IsPaired(deviceId)) return (null, "AUTH_FAILED", null);
             var key = layout.Page.Keys.FirstOrDefault(key => key.Id == keyId);
             if (key is null) return (null, "UNKNOWN_KEY", null);
+            if (gesture.StartsWith('m'))
+            {
+                if (revision != layout.Revision) return (null, "REVISION_CONFLICT", null);
+                if (key.Actions["tap"].Type is not ("launch" or "app") || key.Menu is not { } menu ||
+                    !int.TryParse(gesture.AsSpan(1), out int index) || menu.Command(index) is not { } command)
+                    return (null, "INVALID_INPUT", null);
+                if (!string.Equals(menu.Process, ActionEngine.ForegroundProcess(), StringComparison.OrdinalIgnoreCase))
+                    return (null, "APP_NOT_ACTIVE", null);
+                return (null, null, command);
+            }
             if (!key.Actions.TryGetValue(gesture, out var action)) return (null, "INVALID_INPUT", null);
             if (action.Type == "navigate")
             {
@@ -356,7 +396,10 @@ internal sealed class DeckStore(string directory, Layout? initial = null)
         var bytes = JsonSerializer.SerializeToUtf8Bytes(next, Json);
         if (bytes.Length > 120 * 1024) return (null, "LAYOUT_LIMIT");
         Write("layout.json", bytes);
+        bool hadSignIn = Routines(layout, "signin").Any();
         layout = next;
+        bool hasSignIn = Routines(next, "signin").Any();
+        if (hadSignIn != hasSignIn) SignInChanged?.Invoke(hasSignIn);
         return (next, null);
     }
 

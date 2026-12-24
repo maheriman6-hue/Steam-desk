@@ -83,7 +83,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             val loaded = runCatching { storage.load() }.getOrNull()
             mutable.update {
                 it.copy(loaded = true, pcs = loaded?.first.orEmpty(), settings = loaded?.third ?: Preferences(),
-                    notice = if (loaded == null) "Could not read saved PC Deck settings." else null)
+                    notice = if (loaded == null) "Could not read saved QuickDeck settings." else null)
             }
             loaded?.first?.find { it.deviceId == loaded.second }?.let(::selectPc)
         }
@@ -154,6 +154,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val request = Envelope(type = "input", payload = buildJsonObject {
             put("keyId", keyId)
             put("gesture", gesture)
+            if (gesture.startsWith("m")) mutable.value.layout?.let { put("revision", it.revision) }
         })
         if (!send(request)) return false
         if (gesture == "up") return true
@@ -418,7 +419,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     connectionLost(errorMessage(error), retry = false)
                     return
                 }
-                pendingInputs.remove(message.id)?.let { flash(it, payload["ok"]?.jsonPrimitive?.booleanOrNull == true) }
+                pendingInputs.remove(message.id)?.let { keyId ->
+                    flash(keyId, payload["ok"]?.jsonPrimitive?.booleanOrNull == true)
+                    if (error == "ACTION_FAILED" && mutable.value.layout?.keys?.any {
+                            it.id == keyId && it.actions["tap"]?.type == "routine"
+                        } == true) notice("Some apps could not open. Check this routine on your PC.")
+                }
                 if (message.id == currentEdit) {
                     currentEdit = null
                     mutable.update {
@@ -431,6 +437,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     send(Envelope(type = "layout.get"))
                 } else if (error == "POINTER_FAILED") notice("Windows could not send this mouse action.")
+                else if (error == "APP_NOT_ACTIVE") notice("Bring the target app to the front on your PC first.")
+                else if (error == "REVISION_CONFLICT") send(Envelope(type = "layout.get"))
                 if (error == "UNKNOWN_KEY" || error == "UNKNOWN_PAGE")
                     send(Envelope(type = "layout.get"))
             }

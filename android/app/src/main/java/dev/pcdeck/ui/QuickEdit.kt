@@ -73,7 +73,7 @@ internal fun QuickEdit(
                     OutlinedTextField(destination, { destination = it.filter(Char::isDigit).take(2) },
                         modifier = Modifier.fillMaxWidth(), label = { Text("Position (1–${layout.grid.cols * layout.grid.rows})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                    Text("Change the action and icon in PC Deck on Windows.", style = MaterialTheme.typography.bodySmall)
+                    Text("Change the action and icon in QuickDeck on Windows.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { confirmingRemove = true }) { Text("Remove button") }
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

@@ -40,12 +40,16 @@ data class DialState(
 )
 
 @Serializable
+data class AppMenu(val process: String, val lines: List<String>)
+
+@Serializable
 data class DeckKey(
     val id: String,
     val slot: Int,
     val title: String,
     val icon: String? = null,
     val actions: Map<String, DeckAction>,
+    val menu: AppMenu? = null,
 )
 
 @Serializable

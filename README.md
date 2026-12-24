@@ -1,15 +1,34 @@
-# PC Deck
+# QuickDeck
 
-PC Deck (Steam-desk) turns an Android phone into a shortcut deck and trackpad for Windows. Create presets on Windows, then use the phone as the controller. The receiver supplies the active preset and its buttons, icons, and pages when the phone connects.
+QuickDeck (Steam-desk) turns an Android phone into a shortcut deck and trackpad for Windows. Create presets on Windows, then use the phone as the controller. The receiver supplies the active preset and its buttons, icons, and pages when the phone connects.
 
 ## Set up
 
 1. Build the two apps using the instructions below. Open the generated Windows receiver and install the generated debug APK on Android 8 or newer.
-2. In the Windows window, choose a preset and click **Show on phone**. A fresh install comes with **Starter shortcuts**. If you already have decks, use **Add starter preset** to add those sample keys without changing your existing decks.
+2. The grid starts empty. Choose **+ Add** to create a shortcut or **Add starter preset** for sample keys. Click **Show on phone** to activate the selected page. QuickDeck saves changes automatically.
 3. Choose **Pair over Wi-Fi** or **Pair over USB** on Windows. In the Android app, open **Connect → Scan pairing code** and scan the Windows QR code.
 4. Approve the device on Windows. The active deck appears on the phone automatically. Tap a shortcut to run it on Windows. For example, try the starter media keys, or make an **Open program** shortcut and choose an installed app from the Windows picker.
 
-If the Windows window is hidden, double-click the PC Deck tray icon, or start the receiver again to reopen the window.
+If the Windows window is hidden, double-click the QuickDeck tray icon, or start the receiver again to reopen the window.
+
+## App shortcuts
+
+Choose **Open program** in the Windows editor. QuickDeck includes presets for Chrome, Edge, Firefox, Visual Studio Code, Excel, and Word. On the phone, tap once to launch. Double-tap a tile marked **•••** to open its command panel. Bring the target program to the foreground on Windows before using a command. The panel stays open until you choose **Done**, open the app, or change layouts.
+
+Choose **Double-tap shortcuts** in the Windows editor to customize a preset or create one for another app. Enter the foreground executable name from Task Manager and up to 24 lines such as `New tab=Ctrl+T`. Choose **Use menu**, then **Save shortcut**. Use the key combinations configured in your app. Existing advanced double-tap and key-down bindings take priority over the panel.
+
+## Routines
+
+On Windows choose **+ Add → Routine • Open a group of apps → Choose apps and trigger**. Add up to eight programs from existing deck buttons, installed apps, or local executables. Existing deck buttons are copied into the routine, so later changes to those buttons do not change the routine. Reorder the apps, choose **Use routine**, name the button, then **Save shortcut**.
+
+Tap the button on a connected phone to start the programs in order. Windows can finish opening them in a different order. If a program fails, QuickDeck still tries the remaining apps.
+
+Manual launch is the default. Each routine can also have one of these triggers, even on an inactive page.
+
+- **Windows sign-in** starts the receiver in the tray for your Windows account and runs the routine after login. Saving the first sign-in routine enables startup. Removing the last one disables it. Keep the receiver at the same path.
+- **First phone connection** runs once when an authenticated phone connects after the receiver starts. Reconnecting during the same receiver session won't repeat it.
+
+To disable automation, edit the routine, choose **Only when I tap the button**, then **Use routine → Save shortcut**. Copies made on the phone are manual by default.
 
 ## Wi-Fi and USB
 
@@ -22,7 +41,7 @@ If the Windows window is hidden, double-click the PC Deck tray icon, or start th
 - Select a preset and page, then click a tile. For **Open program**, choose **Choose installed app** to use its name and Windows icon, or use **Browse for .exe**. For **Keyboard shortcut**, choose **Record shortcut**.
 - Use **Show on phone** to switch the active preset or page. Edits to the active deck appear on connected phones after saving. On Android, **Edit** lets you add, copy, rename, move, or remove buttons. Windows saves those edits and sends the layout to connected phones.
 - Windows supports keyboard shortcuts, text, local executables, websites, media keys, volume, page shortcuts, and OBS. **Advanced actions** accepts JSON bindings for multi-actions, random actions, double press, hold, and push-to-talk. You can find the editable JSON for an existing shortcut there.
-- To use OBS, enable its WebSocket server on port 4455. The PC Deck tray menu has **OBS WebSocket password** for OBS credentials.
+- To use OBS, enable its WebSocket server on port 4455. The QuickDeck tray menu has **OBS WebSocket password** for OBS credentials.
 - Device revocation is available under **Paired devices** in the Windows tray menu.
 
 The receiver stores your data under `%LOCALAPPDATA%\PC Deck`. TCP port 47800 uses TLS. If asked to allow network access through Windows Firewall, select the private network profile.
@@ -46,7 +65,7 @@ Run these commands from the repository root in PowerShell.
     Set-Location .\android
     .\gradlew.bat :app:assembleDebug :app:lintDebug
 
-The Windows executable is generated at dist/windows/PCDeck.Receiver.exe. Gradle writes the APK to android/app/build/outputs/apk/debug/app-debug.apk. Keep the Gradle wrapper checked in so the Android build can download the pinned Gradle version.
+The Windows executable is generated at dist/windows/QuickDeck.exe. Gradle writes the APK to android/app/build/outputs/apk/debug/app-debug.apk. Keep the Gradle wrapper checked in so the Android build can download the pinned Gradle version.
 
 The integration checks cover secure pairing, preset sync, phone edits, action execution, icon transfer, and trackpad release on disconnect. Test QR scanning, USB, rotation, and vibration on your phone.
 

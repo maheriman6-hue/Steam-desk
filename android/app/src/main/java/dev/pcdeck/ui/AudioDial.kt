@@ -48,8 +48,13 @@ fun AudioDial(state: DialState, ready: Boolean, onDial: (Int?, Boolean, Boolean)
     val accent = MaterialTheme.colorScheme.primary
     val displayed = state.value?.roundToInt()?.coerceIn(0, 100) ?: 0
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Audio", style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DeckSymbol("volume", Modifier.size(20.dp), accent)
+                Text("Audio", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(enabled = ready, onClick = { onChange(null, true, false) }) { Text("Switch") }
+            }
             Box(
                 Modifier.size(128.dp).pointerInput(enabled, state.mic) {
                     if (!enabled) return@pointerInput
@@ -101,7 +106,6 @@ fun AudioDial(state: DialState, ready: Boolean, onDial: (Int?, Boolean, Boolean)
                     Text(if (state.muted == true) "Unmute" else "Mute")
                 }
                 TextButton(enabled = enabled, onClick = { onChange(2, false, false) }) { Text("+") }
-                TextButton(enabled = ready, onClick = { onChange(null, true, false) }) { Text("Switch") }
             }
             Row(Modifier.pointerInput(ready, state.mic) {
                 if (!ready) return@pointerInput

@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
-    <application android:allowBackup="false" android:dataExtractionRules="@xml/backup_rules" android:fullBackupContent="@xml/legacy_backup_rules" android:icon="@drawable/ic_deck" android:label="PC Deck"
+    <application android:allowBackup="false" android:dataExtractionRules="@xml/backup_rules" android:fullBackupContent="@xml/legacy_backup_rules" android:icon="@drawable/ic_deck" android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
