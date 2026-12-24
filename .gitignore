@@ -1,0 +1,11 @@
+.tools/
+dist/
+.gradle/
+**/.gradle/
+**/.kotlin/
+**/.idea/
+**/build/
+**/bin/
+**/obj/
+local.properties
+*.user

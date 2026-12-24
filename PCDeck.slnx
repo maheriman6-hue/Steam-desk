@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/checks/">
+    <Project Path="checks/PCDeck.Checks.csproj" />
+  </Folder>
+  <Folder Name="/receiver/">
+    <Project Path="receiver/PCDeck.Receiver.csproj" />
+  </Folder>
+</Solution>
