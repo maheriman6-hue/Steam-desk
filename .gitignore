@@ -1,11 +1,26 @@
-.tools/
-dist/
+# Local SDKs, dependency caches, and generated packages
+/.tools/
+/dist/
 .gradle/
-**/.gradle/
-**/.kotlin/
-**/.idea/
-**/build/
-**/bin/
-**/obj/
+.kotlin/
+build/
+bin/
+obj/
+
+# Local IDE and SDK configuration
+.idea/
+.vs/
 local.properties
 *.user
+*.suo
+
+# Local settings and signing credentials
+.env
+.env.*
+!.env.example
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.pfx
+*.p12
