@@ -1,5 +1,12 @@
 # QuickDeck
 
+## QuickDeck 0.3.2
+
+- Portrait phones show the trackpad entry directly in the deck instead of a volume dial.
+- Android TV and Leanback devices can launch QuickDeck and use D-pad navigation, Trackpad mode, keyboard shortcuts, and text typing.
+- Desktop view streams a selectable Windows monitor to the phone at adjustable quality. Use Trackpad mode for mouse movement and clicks beside the stream.
+- Antigravity shortcut panels include quick open, command palette, search, navigation, editor, terminal, and debug actions.
+
 QuickDeck (Steam-desk) turns an Android phone into a shortcut deck and trackpad for Windows. Create presets on Windows, then use the phone as the controller. The receiver supplies the active preset and its buttons, icons, and pages when the phone connects.
 
 ## Set up

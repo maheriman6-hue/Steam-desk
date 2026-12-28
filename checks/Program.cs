@@ -40,8 +40,10 @@ try
         new() { ["tap"] = new("app", null, null, null, null, null, null, name) });
     var chrome = App("Chrome");
     var vscode = App("Microsoft.VisualStudioCode");
+    var antigravity = App("Antigravity");
     if (chrome.Menu?.Command(0)?.Keys is not ["Ctrl", "T"] ||
-        vscode.Menu?.Command(0)?.Keys is not ["Ctrl", "Shift", "P"] || App("unknown").Menu != null)
+        vscode.Menu?.Command(0)?.Keys is not ["Ctrl", "Shift", "P"] ||
+        antigravity.Menu?.Command(0)?.Keys is not ["Ctrl", "Shift", "P"] || App("unknown").Menu != null)
         throw new Exception("Incorrect app menu selection.");
     foreach (var id in new[] { "Chrome", "Microsoft.VisualStudioCode", "msedge", "firefox", "excel", "winword" })
     {

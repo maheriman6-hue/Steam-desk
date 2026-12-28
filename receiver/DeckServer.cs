@@ -150,6 +150,35 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 {
                     if (session.Pointer.Handle(payload) is { } error) await session.Result(id, error);
                 }
+                else if (type == "display")
+                {
+                    var action = ReadString(payload, "action", 16);
+                    if (action == "stop")
+                    {
+                        await session.StopDisplay();
+                        await session.Result(id, null);
+                    }
+                    else if (action == "start")
+                    {
+                        var started = await session.StartDisplay(payload);
+                        await session.Result(id, started ? null : "DISPLAY_FAILED");
+                    }
+                    else await session.Result(id, "INVALID_DISPLAY");
+                }
+                else if (type == "keyboard")
+                {
+                    var text = ReadString(payload, "text", 512);
+                    var keys = payload.TryGetProperty("keys", out var keyValues) &&
+                        keyValues.ValueKind == JsonValueKind.Array
+                        ? keyValues.EnumerateArray().Select(item => item.GetString()).Where(item => item is not null).ToArray()
+                        : null;
+                    bool ok = text is not null
+                        ? ActionEngine.SendText(text)
+                        : keys is { Length: >= 1 and <= 8 }
+                            ? ActionEngine.ExecuteTextKeys(keys!)
+                            : false;
+                    await session.Result(id, ok ? null : "KEYBOARD_FAILED");
+                }
                 else if (type == "deck.edit")
                 {
                     var outcome = EditFromPhone(deviceId, payload);
@@ -172,6 +201,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         finally
         {
             authenticated.TryRemove(session, out _);
+            await session.StopDisplay();
             session.ReleaseAll();
             await session.CloseOutput();
             await Task.WhenAny(pump, Task.Delay(300));
@@ -372,6 +402,9 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     private sealed class Connection(WebSocket socket, CancellationToken requestToken, RemotePointer.Session pointer) : IDisposable
     {
         private readonly SemaphoreSlim sendGate = new(1);
+        private readonly object displayGate = new();
+        private CancellationTokenSource? displayCancellation;
+        private Task? displayTask;
         private readonly CancellationTokenSource abort = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
         private readonly Dictionary<string, ushort[]> held = new();
         private readonly Dictionary<string, VolumeState> live = new();
@@ -455,6 +488,73 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 finally { sendGate.Release(); }
             }
             catch (Exception error) when (error is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+        }
+
+        public async Task<bool> StartDisplay(JsonElement payload)
+        {
+            await StopDisplay();
+            int monitor = payload.TryGetProperty("monitor", out var monitorValue) &&
+                monitorValue.ValueKind == JsonValueKind.Number ? monitorValue.GetInt32() : 0;
+            int width = payload.TryGetProperty("width", out var widthValue) &&
+                widthValue.ValueKind == JsonValueKind.Number ? widthValue.GetInt32() : 1280;
+            int quality = payload.TryGetProperty("quality", out var qualityValue) &&
+                qualityValue.ValueKind == JsonValueKind.Number ? qualityValue.GetInt32() : 55;
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            lock (displayGate)
+            {
+                displayCancellation = cancellation;
+                displayTask = StreamDisplay(cancellation.Token, monitor, width, quality);
+            }
+            await Task.Yield();
+            return true;
+        }
+
+        public async Task StopDisplay()
+        {
+            Task? task;
+            CancellationTokenSource? cancellation;
+            lock (displayGate)
+            {
+                cancellation = displayCancellation;
+                task = displayTask;
+                displayCancellation = null;
+                displayTask = null;
+            }
+            if (cancellation is null) return;
+            cancellation.Cancel();
+            if (task is not null)
+            {
+                try { await task.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (Exception error) when (error is TimeoutException or OperationCanceledException) { }
+            }
+            cancellation.Dispose();
+        }
+
+        private async Task StreamDisplay(CancellationToken token, int monitor, int width, int quality)
+        {
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    var jpeg = await Task.Run(() => DisplayStreamer.Capture(monitor, width, quality), token);
+                    if (jpeg is not null)
+                        await SendBinary(jpeg, token);
+                    await Task.Delay(120, token);
+                }
+            }
+            catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or WebSocketException) { }
+        }
+
+        private async Task SendBinary(byte[] bytes, CancellationToken token)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            await sendGate.WaitAsync(deadline.Token);
+            try
+            {
+                await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Binary, true, deadline.Token);
+            }
+            finally { sendGate.Release(); }
         }
 
         public void Dispose() { limit.Dispose(); pointerLimit.Dispose(); }

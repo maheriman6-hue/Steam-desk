@@ -235,7 +235,7 @@ internal static class ActionEngine
         return false;
     }
 
-    private static bool SendText(string text)
+    public static bool SendText(string text)
     {
         var inputs = text.SelectMany(character => character == '\n'
             ? new[] { Key(0x0D, 0), Key(0x0D, 2) }
@@ -244,6 +244,14 @@ internal static class ActionEngine
         if (sent % 2 == 1)
             SendInput(1, [inputs[(int)sent]], Marshal.SizeOf<Input>());
         return sent == inputs.Length;
+    }
+
+    public static bool ExecuteTextKeys(string[] names)
+    {
+        if (names.Length is < 1 or > 8) return false;
+        var keys = names.Select(VirtualKey).ToArray();
+        if (keys.Any(key => key == 0) || keys.Distinct().Count() != keys.Length) return false;
+        return Chord(keys);
     }
 
     internal static bool Mouse(int x, int y, uint data, uint flags) => SendInput(1,

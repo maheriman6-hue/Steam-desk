@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
@@ -11,9 +12,9 @@
     <Compile Include="../receiver/RemotePointer.cs" Link="RemotePointer.cs" />
     <Compile Include="../receiver/WindowsModules.cs" Link="WindowsModules.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <Compile Include="../receiver/IconRegistry.cs" Link="IconRegistry.cs" />
     <Compile Include="../receiver/DeckData.cs" Link="DeckData.cs" />
     <Compile Include="../receiver/DeckServer.cs" Link="DeckServer.cs" />
+    <Compile Include="../receiver/DisplayStreamer.cs" Link="DisplayStreamer.cs" />
   </ItemGroup>
 </Project>

@@ -36,6 +36,7 @@ import kotlinx.serialization.json.put
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import javax.net.ssl.SSLHandshakeException
 
 enum class Connection { Disconnected, Connecting, Authenticating, Ready }
@@ -54,6 +55,8 @@ data class DeckState(
     val live: Map<String, VolumeState> = emptyMap(),
     val dial: DialState = DialState(),
     val icons: Map<String, ByteArray> = emptyMap(),
+    val displaySupported: Boolean = false,
+    val displayFrame: ByteArray? = null,
     val notice: String? = null,
 )
 
@@ -189,7 +192,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         iconFetch?.cancel()
         mutable.update {
             it.copy(connection = Connection.Disconnected, live = emptyMap(), dial = DialState(),
-                editingInFlight = false, trackpadSupported = false, quickEditSupported = false)
+                editingInFlight = false, trackpadSupported = false, quickEditSupported = false,
+                displaySupported = false, displayFrame = null)
         }
     }
 
@@ -206,6 +210,32 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             }
             packet.button?.let { put("button", it) }
             if (packet.shift) put("shift", true)
+        }))
+    }
+
+    fun startDisplay(monitor: Int = 0, width: Int = 1280, quality: Int = 55): Boolean {
+        if (mutable.value.connection != Connection.Ready) return false
+        return send(Envelope(type = "display", payload = buildJsonObject {
+            put("action", "start")
+            put("monitor", monitor.coerceIn(0, 7))
+            put("width", width.coerceIn(640, 1920))
+            put("quality", quality.coerceIn(25, 90))
+        }))
+    }
+
+    fun stopDisplay(): Boolean = mutable.value.connection == Connection.Ready &&
+        send(Envelope(type = "display", payload = buildJsonObject { put("action", "stop") }))
+
+    fun sendKeyboardText(text: String): Boolean {
+        val clean = text.take(512)
+        return clean.isNotEmpty() && mutable.value.connection == Connection.Ready &&
+            send(Envelope(type = "keyboard", payload = buildJsonObject { put("text", clean) }))
+    }
+
+    fun sendKeyboardKeys(keys: List<String>): Boolean {
+        if (keys.isEmpty() || keys.size > 8 || mutable.value.connection != Connection.Ready) return false
+        return send(Envelope(type = "keyboard", payload = buildJsonObject {
+            put("keys", kotlinx.serialization.json.JsonArray(keys.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         }))
     }
 
@@ -302,6 +332,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (transport?.socket !== webSocket || bytes.size > 4 * 1024 * 1024) return
+            viewModelScope.launch(Dispatchers.Default) {
+                if (transport?.socket === webSocket)
+                    mutable.update { it.copy(displayFrame = bytes.toByteArray()) }
+            }
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             viewModelScope.launch {
                 if (transport?.socket === webSocket) connectionLost("Connection to the PC closed.")
@@ -338,7 +376,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         send(Envelope(type = "hello", payload = buildJsonObject {
             put("deviceId", pc.deviceId)
             put("token", token)
-            put("appVersion", "0.3.1")
+            put("appVersion", "0.3.2")
         }))
     }
 
@@ -371,14 +409,15 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 send(Envelope(type = "hello", payload = buildJsonObject {
                     put("deviceId", id)
                     put("token", token)
-                    put("appVersion", "0.3.1")
+                    put("appVersion", "0.3.2")
                 }))
             }
             "welcome" -> {
                 welcomeRevision = payload["revision"]?.jsonPrimitive?.longOrNull ?: return
                 mutable.update {
                     it.copy(trackpadSupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true,
-                        quickEditSupported = payload["quickEdit"]?.jsonPrimitive?.booleanOrNull == true)
+                        quickEditSupported = payload["quickEdit"]?.jsonPrimitive?.booleanOrNull == true,
+                        displaySupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true)
                 }
                 becomeReady()
             }

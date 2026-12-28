@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         model.releasePointer()
+        model.stopDisplay()
         super.onStop()
     }
 

@@ -34,6 +34,13 @@ internal sealed record AppMenu(string Process, string[] Lines)
                 "Search files=Ctrl+Shift+F", "Go to line=Ctrl+G", "Definition=F12", "Rename symbol=F2",
                 "Format file=Shift+Alt+F", "Sidebar=Ctrl+B", "Explorer=Ctrl+Shift+E", "Extensions=Ctrl+Shift+X",
                 "Run debug=F5", "Stop debug=Shift+F5", "Breakpoint=F9", "Problems=Ctrl+Shift+M"]),
+            "antigravity" or "antigravity.exe" or "antigravity ai" or "google antigravity" => new("Antigravity", [
+                "Command palette=Ctrl+Shift+P", "Quick open=Ctrl+P", "New file=Ctrl+N", "Open file=Ctrl+O",
+                "Save=Ctrl+S", "Close editor=Ctrl+W", "Find=Ctrl+F", "Replace=Ctrl+H",
+                "Search files=Ctrl+Shift+F", "Go to line=Ctrl+G", "Go to symbol=Ctrl+Shift+O",
+                "Definition=F12", "Rename symbol=F2", "Format file=Shift+Alt+F",
+                "Sidebar=Ctrl+B", "Explorer=Ctrl+Shift+E", "Source control=Ctrl+Shift+G",
+                "Terminal=Ctrl+`", "Run debug=F5", "Stop debug=Shift+F5", "Problems=Ctrl+Shift+M"]),
             "excel" or "microsoft.office.excel" => new("EXCEL", [
                 "New workbook=Ctrl+N", "Save=Ctrl+S", "New sheet=Shift+F11", "Edit cell=F2",
                 "Format cells=Ctrl+1", "Filter=Ctrl+Shift+L", "Fill down=Ctrl+D", "Create table=Ctrl+T"]),

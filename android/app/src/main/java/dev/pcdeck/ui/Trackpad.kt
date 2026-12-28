@@ -33,6 +33,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -78,6 +83,18 @@ internal fun Trackpad(
 
     val touch = Modifier
         .semantics { contentDescription = "Trackpad, " + mode.label + " mode" }
+        .onKeyEvent { event ->
+            if (!enabled || event.type != KeyEventType.KeyDown) false
+            else when (event.key) {
+                Key.DirectionLeft -> send(PointerPacket("move", x = -40, y = 0))
+                Key.DirectionRight -> send(PointerPacket("move", x = 40, y = 0))
+                Key.DirectionUp -> send(PointerPacket("move", x = 0, y = -40))
+                Key.DirectionDown -> send(PointerPacket("move", x = 0, y = 40))
+                Key.DirectionCenter, Key.Enter -> send(PointerPacket("click", button = "left"))
+                Key.Menu -> send(PointerPacket("click", button = "right"))
+                else -> false
+            }
+        }
         .pointerInput(enabled, mode, density) {
             if (enabled) trackTouches(mode, density, { send(it) }, { haptic(it) }, { holding = it })
         }
