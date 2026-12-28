@@ -1,8 +1,12 @@
 # QuickDeck
 
-## QuickDeck 0.3.2
+## QuickDeck 0.3.7
 
-- Portrait phones show the trackpad entry directly in the deck instead of a volume dial.
+- Portrait phones show the live trackpad directly in the deck instead of extra Trackpad/Desktop buttons or a volume dial.
+- Trackpad and Desktop controls include a live PC keyboard field. Tapping the Desktop view focuses it and opens the Android keyboard immediately.
+- Portrait Trackpad shows only the full-size touch surface. Mouse buttons, mode chips, and the permanent keyboard box are removed.
+- The PC keyboard opens automatically only while Windows has a text caret/focus.
+- Trackpad motion uses velocity smoothing, short directional prediction, 16 ms motion flushing, and longer Wi-Fi keepalive/retry handling.
 - Android TV and Leanback devices can launch QuickDeck and use D-pad navigation, Trackpad mode, keyboard shortcuts, and text typing.
 - Desktop view streams a selectable Windows monitor to the phone at adjustable quality. Use Trackpad mode for mouse movement and clicks beside the stream.
 - Antigravity shortcut panels include quick open, command palette, search, navigation, editor, terminal, and debug actions.

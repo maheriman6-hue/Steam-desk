@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,18 +33,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.unit.dp
 import dev.pcdeck.data.Connection
 import dev.pcdeck.data.DeckState
 import dev.pcdeck.data.DeckViewModel
+import kotlin.math.roundToInt
 
 @Composable
 internal fun DisplayScreen(state: DeckState, model: DeckViewModel) {
     var monitor by rememberSaveable { mutableStateOf(0) }
     var quality by rememberSaveable { mutableStateOf(55) }
+    var desktopText by rememberSaveable { mutableStateOf("") }
+    val desktopTextFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(monitor, quality, state.connection) {
         if (state.connection == Connection.Ready)
-            model.startDisplay(monitor, 1280, quality)
+            model.startDisplay(monitor, 1280, 720, quality)
     }
     DisposableEffect(Unit) { onDispose { model.stopDisplay() } }
 
@@ -83,12 +94,22 @@ internal fun DisplayScreen(state: DeckState, model: DeckViewModel) {
                         modifier = Modifier.fillMaxSize().pointerInput(surfaceWidth) {
                             val sender = sendPointer.value
                             detectTapGestures(
-                                onTap = { sender(PointerPacket("click", button = "left")) },
+                                onTap = {
+                                    sender(PointerPacket("click", button = "left"))
+                                },
                                 onDoubleTap = {
                                     sender(PointerPacket("click", button = "left"))
                                     sender(PointerPacket("click", button = "left"))
                                 },
                                 onLongPress = { sender(PointerPacket("click", button = "right")) },
+                            )
+                        }.pointerInput(surfaceWidth) {
+                            detectDragGestures(
+                                onDrag = { _, drag -> 
+                                    val x = (drag.x / density).roundToInt().coerceIn(-512, 512)
+                                    val y = (drag.y / density).roundToInt().coerceIn(-512, 512)
+                                    sendPointer.value(PointerPacket("move", x, y))
+                                },
                             )
                         },
                     )
@@ -100,6 +121,38 @@ internal fun DisplayScreen(state: DeckState, model: DeckViewModel) {
             enabled = state.connection == Connection.Ready,
             onClick = { model.stopDisplay() },
         ) { Text("Stop desktop stream") }
+        if (state.textInputActive) {
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(state.textInputActive) { desktopTextFocus.requestFocus(); keyboard?.show() }
+            Dialog(onDismissRequest = model::dismissTextInput) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Type on the PC", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(
+                            value = desktopText,
+                            onValueChange = { next ->
+                                if (next.length > desktopText.length)
+                                    model.sendKeyboardText(next.removePrefix(desktopText))
+                                else if (next.length < desktopText.length)
+                                    repeat(desktopText.length - next.length) { model.sendKeyboardKeys(listOf("BACKSPACE")) }
+                                desktopText = next
+                            },
+                            modifier = Modifier.fillMaxWidth().focusRequester(desktopTextFocus),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { model.dismissTextInput(); keyboard?.hide() }),
+                        )
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { model.dismissTextInput(); keyboard?.hide() },
+                        ) { Text("Done") }
+                    }
+                }
+            }
+        }
     }
 }
 

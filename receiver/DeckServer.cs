@@ -13,6 +13,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     public event Action? PhoneConnected;
     private const int MaxMessage = 128 * 1024;
     private readonly ConcurrentDictionary<Connection, string> authenticated = new();
+    private bool textInputActive;
     private readonly SemaphoreSlim approvalGate = new(1);
     private int refreshingVolume;
     private readonly RemotePointer pointer = pointerInput ?? new(ActionEngine.Mouse, () => ActionEngine.Hold(["SHIFT"]), ActionEngine.Release);
@@ -20,6 +21,17 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     public void ReleaseIdlePointers()
     {
         foreach (var session in authenticated.Keys) session.Pointer.ReleaseIfIdle();
+    }
+
+    public async Task RefreshInputFocus()
+    {
+        bool active = InputFocus.TextInputActive();
+        if (active == textInputActive) return;
+        textInputActive = active;
+        foreach (var peer in authenticated.Keys)
+        {
+            await peer.Send("input.focus", Guid.NewGuid().ToString("N"), new { active });
+        }
     }
 
     public async Task Serve(HttpContext context)
@@ -428,7 +440,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         public CancellationToken Token => abort.Token;
         public RemotePointer.Session Pointer => pointer;
         private readonly FixedWindowRateLimiter pointerLimit = new(new()
-        { PermitLimit = 75, Window = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0 });
+        { PermitLimit = 120, Window = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0 });
         public bool TakeRequest(bool motion)
         {
             using var lease = (motion ? pointerLimit : limit).AttemptAcquire();
@@ -497,6 +509,8 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 monitorValue.ValueKind == JsonValueKind.Number ? monitorValue.GetInt32() : 0;
             int width = payload.TryGetProperty("width", out var widthValue) &&
                 widthValue.ValueKind == JsonValueKind.Number ? widthValue.GetInt32() : 1280;
+            int height = payload.TryGetProperty("height", out var heightValue) &&
+                heightValue.ValueKind == JsonValueKind.Number ? heightValue.GetInt32() : 720;
             int quality = payload.TryGetProperty("quality", out var qualityValue) &&
                 qualityValue.ValueKind == JsonValueKind.Number ? qualityValue.GetInt32() : 55;
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);

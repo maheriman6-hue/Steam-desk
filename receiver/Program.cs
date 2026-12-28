@@ -208,6 +208,7 @@ internal static class Program
         {
             server.ReleaseIdlePointers();
             await server.RefreshLiveVolume();
+            await server.RefreshInputFocus();
         };
         volumeWatcher.Start();
         var activation = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) =>

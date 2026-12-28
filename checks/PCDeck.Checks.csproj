@@ -16,5 +16,6 @@
     <Compile Include="../receiver/DeckData.cs" Link="DeckData.cs" />
     <Compile Include="../receiver/DeckServer.cs" Link="DeckServer.cs" />
     <Compile Include="../receiver/DisplayStreamer.cs" Link="DisplayStreamer.cs" />
+    <Compile Include="../receiver/InputFocus.cs" Link="InputFocus.cs" />
   </ItemGroup>
 </Project>

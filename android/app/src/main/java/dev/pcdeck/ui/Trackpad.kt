@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +48,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -65,12 +73,19 @@ internal fun Trackpad(
     supported: Boolean,
     onPointer: (PointerPacket) -> Boolean,
     onHaptic: (TrackpadPulse) -> Unit,
+    onText: (String) -> Boolean = { false },
+    onKey: (List<String>) -> Boolean = { false },
+    textInputActive: Boolean = false,
+    onTextDone: () -> Unit = {},
 ) {
     val enabled = online && supported
     val send by rememberUpdatedState(onPointer)
     val haptic by rememberUpdatedState(onHaptic)
     var mode by rememberSaveable { mutableStateOf(TouchMode.Move) }
     var holding by remember { mutableStateOf(false) }
+    var typedText by rememberSaveable { mutableStateOf("") }
+    val textFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current.density
     DisposableEffect(Unit) { onDispose { send(PointerPacket("up")) } }
     LaunchedEffect(holding, enabled) {
@@ -113,30 +128,49 @@ internal fun Trackpad(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 435.dp && maxWidth > maxHeight) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TouchSurface(touch.weight(1f).fillMaxSize())
+    if (textInputActive) {
+        LaunchedEffect(textInputActive) {
+            textFocus.requestFocus()
+            keyboard?.show()
+        }
+        Dialog(onDismissRequest = onTextDone) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+            ) {
                 Column(
-                    Modifier.width(150.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(hint, style = MaterialTheme.typography.bodySmall)
-                    TouchMode.entries.toList().chunked(2).forEach { modes ->
-                        ModeRow(modes, mode, enabled, selectMode)
-                    }
-                    MouseButtons(listOf("left", "right"), enabled, click)
-                    MouseButtons(listOf("middle"), enabled, click)
+                    Text("Type on the PC", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = typedText,
+                        onValueChange = { next ->
+                            if (next.length > typedText.length)
+                                onText(next.removePrefix(typedText))
+                            else if (next.length < typedText.length)
+                                repeat(typedText.length - next.length) { onKey(listOf("BACKSPACE")) }
+                            typedText = next
+                        },
+                        modifier = Modifier.fillMaxWidth().focusRequester(textFocus),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            onTextDone()
+                            keyboard?.hide()
+                        }),
+                    )
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onTextDone(); keyboard?.hide() },
+                    ) { Text("Done") }
                 }
             }
-        } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(hint, style = MaterialTheme.typography.bodyMedium)
-                ModeRow(TouchMode.entries.toList(), mode, enabled, selectMode)
-                TouchSurface(touch.fillMaxWidth().weight(1f))
-                MouseButtons(listOf("left", "middle", "right"), enabled, click)
-            }
         }
+    }
+    Box(Modifier.fillMaxSize()) {
+        TouchSurface(touch.fillMaxSize())
     }
 }
 
@@ -203,11 +237,17 @@ private suspend fun PointerInputScope.trackTouches(
         var distance = Offset.Zero
         var sinceTexture = 0f
         var lastSend = 0L
+        var smoothedDelta = Offset.Zero
+        var velocity = Offset.Zero
+        var lastEventTime = SystemClock.elapsedRealtime()
 
         fun flush() {
             val scale = if (twoFingers) 4f / density else 1.45f / density
-            val x = if (twoFingers) detents(pending.x * scale) else (pending.x * scale).roundToInt().coerceIn(-512, 512)
-            val y = if (twoFingers) detents(pending.y * scale) else (pending.y * scale).roundToInt().coerceIn(-512, 512)
+            val lead = if (twoFingers) Offset.Zero else velocity * 0.10f
+            val packetX = pending + lead
+            val x = if (twoFingers) detents(packetX.x * scale) else (packetX.x * scale).roundToInt().coerceIn(-512, 512)
+            val y = if (twoFingers) detents((pending.y + lead.y) * scale) else
+                ((pending.y + lead.y) * scale).roundToInt().coerceIn(-512, 512)
             if (x == 0 && y == 0) return
             val sent = send(if (twoFingers) PointerPacket("scroll", x, -y) else PointerPacket("move", x, y))
             pending = if (sent) pending - Offset(x / scale, y / scale) else Offset.Zero
@@ -240,8 +280,15 @@ private suspend fun PointerInputScope.trackTouches(
                 val delta = if (participants.isEmpty()) Offset.Zero else
                     participants.fold(Offset.Zero) { sum, change: PointerInputChange -> sum + change.positionChange() } /
                         participants.size.toFloat()
+                val now = SystemClock.elapsedRealtime()
+                val elapsed = (now - lastEventTime).coerceIn(8L, 50L).toFloat()
+                lastEventTime = now
+                val filtered = if (twoFingers) delta else
+                    smoothedDelta * 0.42f + delta * 0.58f
+                smoothedDelta = filtered
+                velocity = if (twoFingers) Offset.Zero else velocity * 0.68f + filtered * (16f / elapsed) * 0.32f
                 if (!moved) {
-                    distance += delta
+                    distance += filtered
                     if (distance.getDistance() > slop) {
                         moved = true
                         if (!twoFingers && mode.button != null) {
@@ -251,8 +298,8 @@ private suspend fun PointerInputScope.trackTouches(
                         }
                         pending = distance
                     }
-                } else pending += delta
-                if (moved && SystemClock.elapsedRealtime() - lastSend >= 32) flush()
+                } else pending += filtered
+                if (moved && SystemClock.elapsedRealtime() - lastSend >= 16) flush()
                 event.changes.forEach { it.consume() }
                 if (fingers.isEmpty()) {
                     finished = true

@@ -8,7 +8,6 @@ namespace PCDeck;
 internal sealed class DisplayStreamer
 {
     private static readonly object EncoderGate = new();
-
     public static byte[]? Capture(int monitor, int maxWidth, int quality)
     {
         var screens = Screen.AllScreens;

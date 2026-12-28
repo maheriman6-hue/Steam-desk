@@ -163,11 +163,11 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
                             }
                             when (screen) {
                                 Screen.Deck -> DeckScreen(state, model, haptics, useRail, deckHeight,
-                                    onConnect = { screen = Screen.Connect }, onTrackpad = { screen = Screen.Trackpad },
-                                    onDisplay = { screen = Screen.Display })
-                                Screen.Trackpad -> Trackpad(ready, state.trackpadSupported, model::pointer) { pulse ->
+                                    onConnect = { screen = Screen.Connect })
+                                Screen.Trackpad -> Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                                     if (state.settings.haptics) haptics.trackpad(pulse)
-                                }
+                                }, model::sendKeyboardText, model::sendKeyboardKeys,
+                                    state.textInputActive, model::dismissTextInput)
                                 Screen.Display -> DisplayScreen(state, model)
                                 Screen.Keyboard -> KeyboardScreen(state, model)
                                 Screen.Connect -> ConnectScreen(state, model, onScan = { scanner = true }, onSelect = {
@@ -195,8 +195,7 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
 
 @Composable
 private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHaptics, compact: Boolean,
-    deckHeight: androidx.compose.ui.unit.Dp, onConnect: () -> Unit, onTrackpad: () -> Unit,
-    onDisplay: () -> Unit) {
+    deckHeight: androidx.compose.ui.unit.Dp, onConnect: () -> Unit) {
     val layout = state.layout
     val ready = state.connection == Connection.Ready
     var editMode by rememberSaveable { mutableStateOf(false) }
@@ -268,28 +267,14 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
         Text("Double-tap a ••• key for app shortcuts", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (compact) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.FilledTonalButton(
-                modifier = Modifier.weight(1f), enabled = ready,
-                onClick = onTrackpad,
-            ) { Text("Trackpad") }
-            androidx.compose.material3.FilledTonalButton(
-                modifier = Modifier.weight(1f), enabled = ready && state.displaySupported,
-                onClick = onDisplay,
-            ) { Text("Desktop") }
-        }
-        AudioDial(state.dial, ready, model::dial)
-    } else {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.FilledTonalButton(
-                modifier = Modifier.weight(1f), enabled = ready,
-                onClick = onTrackpad,
-            ) { Text("Trackpad") }
-            androidx.compose.material3.FilledTonalButton(
-                modifier = Modifier.weight(1f), enabled = ready && state.displaySupported,
-                onClick = onDisplay,
-            ) { Text("Desktop") }
+    if (!compact) {
+        Box(
+            Modifier.fillMaxWidth().height(300.dp),
+        ) {
+            Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
+                if (state.settings.haptics) haptics.trackpad(pulse)
+            }, model::sendKeyboardText, model::sendKeyboardKeys,
+                state.textInputActive, model::dismissTextInput)
         }
     }
 }

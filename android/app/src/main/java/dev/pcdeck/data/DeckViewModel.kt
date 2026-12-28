@@ -57,6 +57,7 @@ data class DeckState(
     val icons: Map<String, ByteArray> = emptyMap(),
     val displaySupported: Boolean = false,
     val displayFrame: ByteArray? = null,
+    val textInputActive: Boolean = false,
     val notice: String? = null,
 )
 
@@ -141,6 +142,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun notice(value: String?) { mutable.update { it.copy(notice = value) } }
+    fun dismissTextInput() { mutable.update { it.copy(textInputActive = false) } }
     fun dial(delta: Int? = null, push: Boolean = false, mute: Boolean = false) {
         if (mutable.value.connection != Connection.Ready) return
         send(Envelope(type = "dial", payload = buildJsonObject {
@@ -193,7 +195,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update {
             it.copy(connection = Connection.Disconnected, live = emptyMap(), dial = DialState(),
                 editingInFlight = false, trackpadSupported = false, quickEditSupported = false,
-                displaySupported = false, displayFrame = null)
+                displaySupported = false, displayFrame = null, textInputActive = false)
         }
     }
 
@@ -201,7 +203,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val state = mutable.value
         if (state.connection != Connection.Ready || !state.trackpadSupported) return false
         val socket = transport?.socket ?: return false
-        if (packet.kind in setOf("move", "scroll") && socket.queueSize() > 3_000) return false
+        if (packet.kind in setOf("move", "scroll") && socket.queueSize() > 12_000) return false
         return send(Envelope(type = "pointer", payload = buildJsonObject {
             put("kind", packet.kind)
             if (packet.kind == "move" || packet.kind == "scroll") {
@@ -213,12 +215,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }))
     }
 
-    fun startDisplay(monitor: Int = 0, width: Int = 1280, quality: Int = 55): Boolean {
+    fun startDisplay(monitor: Int = 0, width: Int = 1280, height: Int = 720, quality: Int = 55): Boolean {
         if (mutable.value.connection != Connection.Ready) return false
         return send(Envelope(type = "display", payload = buildJsonObject {
             put("action", "start")
             put("monitor", monitor.coerceIn(0, 7))
-            put("width", width.coerceIn(640, 1920))
+            put("width", width.coerceIn(320, 3840))
             put("quality", quality.coerceIn(25, 90))
         }))
     }
@@ -342,7 +344,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             viewModelScope.launch {
-                if (transport?.socket === webSocket) connectionLost("Connection to the PC closed.")
+                if (transport?.socket === webSocket)
+                    connectionLost("Connection to the PC closed.", retry = true, silent = true)
             }
         }
 
@@ -376,13 +379,16 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         send(Envelope(type = "hello", payload = buildJsonObject {
             put("deviceId", pc.deviceId)
             put("token", token)
-            put("appVersion", "0.3.2")
+            put("appVersion", "0.3.7")
         }))
     }
 
     private suspend fun receive(socket: WebSocket, message: Envelope) {
         val payload = message.payload
         when (message.type) {
+            "input.focus" -> mutable.update {
+                it.copy(textInputActive = payload["active"]?.jsonPrimitive?.booleanOrNull == true)
+            }
             "pair.ok" -> {
                 val details = pairing ?: return
                 val id = payload["deviceId"]?.jsonPrimitive?.contentOrNull ?: return
@@ -409,7 +415,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 send(Envelope(type = "hello", payload = buildJsonObject {
                     put("deviceId", id)
                     put("token", token)
-                    put("appVersion", "0.3.2")
+                    put("appVersion", "0.3.7")
                 }))
             }
             "welcome" -> {
@@ -417,7 +423,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 mutable.update {
                     it.copy(trackpadSupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true,
                         quickEditSupported = payload["quickEdit"]?.jsonPrimitive?.booleanOrNull == true,
-                        displaySupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true)
+                    displaySupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true)
                 }
                 becomeReady()
             }
@@ -494,11 +500,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         mutable.value.layout?.let(::fetchIcons)
     }
 
-    private fun connectionLost(message: String, retry: Boolean = true) {
+    private fun connectionLost(message: String, retry: Boolean = true, silent: Boolean = false) {
         val wasPairing = pairing != null
         pairing = null
         disconnect()
-        notice(message)
+        if (!silent) notice(message)
         if (!retry || wasPairing || active == null) return
         val waits = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
         addressIndex = 0
