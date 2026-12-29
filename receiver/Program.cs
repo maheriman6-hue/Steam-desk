@@ -208,9 +208,12 @@ internal static class Program
         {
             server.ReleaseIdlePointers();
             await server.RefreshLiveVolume();
-            await server.RefreshInputFocus();
+            await server.RefreshClipboard();
         };
         volumeWatcher.Start();
+        using var inputFocusWatcher = new System.Windows.Forms.Timer { Interval = 250 };
+        inputFocusWatcher.Tick += async (_, _) => await server.RefreshInputFocus();
+        inputFocusWatcher.Start();
         var activation = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) =>
         {
             try { dispatch.BeginInvoke(() => { if (!exiting) OpenManager(); }); }

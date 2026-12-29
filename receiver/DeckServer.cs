@@ -16,6 +16,10 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     private bool textInputActive;
     private readonly SemaphoreSlim approvalGate = new(1);
     private int refreshingVolume;
+    private string? clipboardText;
+    private string clipboardFiles = "";
+    private readonly Dictionary<string, string[]> offeredFiles = new();
+    private readonly Dictionary<string, (FileStream Stream, long Size)> incomingFiles = new();
     private readonly RemotePointer pointer = pointerInput ?? new(ActionEngine.Mouse, () => ActionEngine.Hold(["SHIFT"]), ActionEngine.Release);
 
     public void ReleaseIdlePointers()
@@ -30,9 +34,39 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         textInputActive = active;
         foreach (var peer in authenticated.Keys)
         {
-            await peer.Send("input.focus", Guid.NewGuid().ToString("N"), new { active });
+            await peer.Send(active ? "input_focus" : "input_blur",
+                Guid.NewGuid().ToString("N"), new { });
         }
     }
+
+    public async Task RefreshClipboard()
+        {
+            var snapshot = WindowsClipboard.Read();
+            if (snapshot.Text != clipboardText)
+            {
+                clipboardText = snapshot.Text;
+                if (snapshot.Text is { } text)
+                    foreach (var peer in authenticated.Keys)
+                        await peer.Send("clipboard", Guid.NewGuid().ToString("N"), new { text });
+            }
+            string signature = string.Join("\n", snapshot.Files);
+            if (signature != clipboardFiles)
+            {
+                clipboardFiles = signature;
+                if (snapshot.Files.Length > 0)
+                {
+                    string id = Guid.NewGuid().ToString("N");
+                    offeredFiles[id] = snapshot.Files;
+                    var files = snapshot.Files.Select(path => new
+                    {
+                        name = Path.GetFileName(path),
+                        size = File.Exists(path) ? new FileInfo(path).Length : 0
+                    }).ToArray();
+                    foreach (var peer in authenticated.Keys)
+                        await peer.Send("file.offer", Guid.NewGuid().ToString("N"), new { id, files });
+                }
+            }
+        }
 
     public async Task Serve(HttpContext context)
     {
@@ -158,6 +192,75 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                     }
                 }
                 else if (type == "dial") await Dial(session, id, payload);
+                else if (type == "clipboard.put")
+                {
+                    var text = ReadString(payload, "text", 100_000);
+                    if (text is not null) WindowsClipboard.SetText(text);
+                    await session.Result(id, text is null ? "INVALID_CLIPBOARD" : null);
+                }
+                else if (type == "file.start")
+                {
+                    var name = ReadString(payload, "name", 256);
+                    var transfer = ReadString(payload, "transferId", 64);
+                    long size = payload.TryGetProperty("size", out var sizeValue) &&
+                        sizeValue.ValueKind == JsonValueKind.Number && sizeValue.TryGetInt64(out var value) ? value : -1;
+                    if (name is null || transfer is null || size is < 0 or > 100_000_000)
+                    {
+                        await session.Result(id, "INVALID_FILE");
+                    }
+                    else
+                    {
+                        var directory = Path.Combine(Environment.GetFolderPath(
+                            Environment.SpecialFolder.UserProfile), "Downloads", "QuickDeck");
+                        Directory.CreateDirectory(directory);
+                        var safeName = string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
+                        var path = Path.Combine(directory, safeName);
+                        var stream = File.Create(path);
+                        incomingFiles[transfer] = (stream, size);
+                        await session.Result(id, null);
+                    }
+                }
+                else if (type == "file.chunk")
+                {
+                    var transfer = ReadString(payload, "transferId", 64);
+                    var data = ReadString(payload, "data", 100_000);
+                    if (transfer is null || data is null || !incomingFiles.TryGetValue(transfer, out var incoming))
+                        await session.Result(id, "INVALID_FILE");
+                    else
+                    {
+                        try
+                        {
+                            var bytes = Convert.FromBase64String(data);
+                            await incoming.Stream.WriteAsync(bytes, session.Token);
+                            await session.Result(id, null);
+                        }
+                        catch (FormatException) { await session.Result(id, "INVALID_FILE"); }
+                    }
+                }
+                else if (type == "file.end")
+                {
+                    var transfer = ReadString(payload, "transferId", 64);
+                    if (transfer is null || !incomingFiles.Remove(transfer, out var incoming))
+                        await session.Result(id, "INVALID_FILE");
+                    else
+                    {
+                        await incoming.Stream.DisposeAsync();
+                        await session.Result(id, null);
+                    }
+                }
+                else if (type == "file.get")
+                {
+                    var offer = ReadString(payload, "id", 64);
+                    int index = payload.TryGetProperty("index", out var indexValue) &&
+                        indexValue.ValueKind == JsonValueKind.Number && indexValue.TryGetInt32(out var value) ? value : -1;
+                    if (offer is null || !offeredFiles.TryGetValue(offer, out var paths) ||
+                        index < 0 || index >= paths.Length)
+                        await session.Result(id, "UNKNOWN_FILE");
+                    else
+                    {
+                        await SendFile(session, id, paths[index]);
+                    }
+                }
                 else if (type == "pointer")
                 {
                     if (session.Pointer.Handle(payload) is { } error) await session.Result(id, error);
@@ -256,6 +359,23 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         {
             session.Abort();
         }
+    }
+
+    private static async Task SendFile(Connection session, string id, string path)
+    {
+        if (!File.Exists(path)) { await session.Result(id, "UNKNOWN_FILE"); return; }
+        var transfer = Guid.NewGuid().ToString("N");
+        var info = new FileInfo(path);
+        await session.Send("file.start", id, new { name = info.Name, size = info.Length, transferId = transfer });
+        await using var stream = File.OpenRead(path);
+        var buffer = new byte[48 * 1024];
+        int count;
+        while ((count = await stream.ReadAsync(buffer)) > 0)
+        {
+            var data = Convert.ToBase64String(buffer, 0, count);
+            await session.Send("file.chunk", Guid.NewGuid().ToString("N"), new { transferId = transfer, data });
+        }
+        await session.Send("file.end", Guid.NewGuid().ToString("N"), new { transferId = transfer });
     }
 
     public async Task RefreshLiveVolume()

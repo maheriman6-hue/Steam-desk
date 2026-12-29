@@ -11,8 +11,8 @@ android {
         applicationId = "dev.pcdeck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.3.7"
+        versionCode = 15
+        versionName = "0.3.12"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -38,4 +38,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }

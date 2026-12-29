@@ -2,6 +2,12 @@ package dev.pcdeck.data
 
 import android.app.Application
 import android.os.Build
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pcdeck.domain.DialState
@@ -33,10 +39,15 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import java.io.File
+import java.io.OutputStream
+import java.util.UUID
+import android.util.Base64
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString
 import javax.net.ssl.SSLHandshakeException
 
 enum class Connection { Disconnected, Connecting, Authenticating, Ready }
@@ -55,8 +66,6 @@ data class DeckState(
     val live: Map<String, VolumeState> = emptyMap(),
     val dial: DialState = DialState(),
     val icons: Map<String, ByteArray> = emptyMap(),
-    val displaySupported: Boolean = false,
-    val displayFrame: ByteArray? = null,
     val textInputActive: Boolean = false,
     val notice: String? = null,
 )
@@ -80,6 +89,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingInputs = mutableMapOf<String, String>()
     private val feedbackJobs = mutableMapOf<String, Job>()
     private val iconRequests = mutableMapOf<String, String>()
+    private val incomingFiles = mutableMapOf<String, OutputStream>()
+    private val incomingPendingUris = mutableMapOf<String, Uri>()
     private var iconFetch: Job? = null
 
     init {
@@ -142,6 +153,42 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun notice(value: String?) { mutable.update { it.copy(notice = value) } }
+    fun sendClipboard(text: String): Boolean =
+        mutable.value.connection == Connection.Ready &&
+        send(Envelope(type = "clipboard.put", payload = buildJsonObject { put("text", text.take(100_000)) }))
+
+    fun receiveClipboard(text: String) {
+        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("QuickDeck", text))
+        lastAppliedClipboard = text
+    }
+
+    fun sendFile(uri: Uri): Boolean {
+        val app = getApplication<Application>()
+        val document = DocumentFile.fromSingleUri(app, uri) ?: return false
+        val name = document.name ?: "shared-file"
+        val size = document.length()
+        val transferId = UUID.randomUUID().toString()
+        viewModelScope.launch(Dispatchers.IO) {
+            val input = app.contentResolver.openInputStream(uri) ?: return@launch
+            input.use {
+                send(Envelope(type = "file.start", payload = buildJsonObject {
+                    put("name", name); put("size", size); put("transferId", transferId)
+                }))
+                val buffer = ByteArray(48 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) break
+                    val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                    send(Envelope(type = "file.chunk", payload = buildJsonObject {
+                        put("transferId", transferId); put("data", data)
+                    }))
+                }
+                send(Envelope(type = "file.end", payload = buildJsonObject { put("transferId", transferId) }))
+            }
+        }
+        return true
+    }
     fun dismissTextInput() { mutable.update { it.copy(textInputActive = false) } }
     fun dial(delta: Int? = null, push: Boolean = false, mute: Boolean = false) {
         if (mutable.value.connection != Connection.Ready) return
@@ -173,6 +220,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resetConnection() {
         connectionGeneration++
+        silentReconnect = false
         reconnect?.cancel()
         retryIndex = 0
         addressIndex = 0
@@ -181,7 +229,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         disconnect()
     }
 
-    private fun disconnect() {
+    private fun disconnect(preserveReady: Boolean = false) {
         authenticationDeadline?.cancel()
         welcomeRevision = null
         receivedRevision = null
@@ -193,9 +241,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         iconRequests.clear()
         iconFetch?.cancel()
         mutable.update {
-            it.copy(connection = Connection.Disconnected, live = emptyMap(), dial = DialState(),
-                editingInFlight = false, trackpadSupported = false, quickEditSupported = false,
-                displaySupported = false, displayFrame = null, textInputActive = false)
+            it.copy(
+                connection = if (preserveReady) it.connection else Connection.Disconnected,
+                live = emptyMap(), dial = DialState(), editingInFlight = false,
+                trackpadSupported = if (preserveReady) it.trackpadSupported else false,
+                quickEditSupported = if (preserveReady) it.quickEditSupported else false,
+                textInputActive = false,
+            )
         }
     }
 
@@ -215,18 +267,6 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }))
     }
 
-    fun startDisplay(monitor: Int = 0, width: Int = 1280, height: Int = 720, quality: Int = 55): Boolean {
-        if (mutable.value.connection != Connection.Ready) return false
-        return send(Envelope(type = "display", payload = buildJsonObject {
-            put("action", "start")
-            put("monitor", monitor.coerceIn(0, 7))
-            put("width", width.coerceIn(320, 3840))
-            put("quality", quality.coerceIn(25, 90))
-        }))
-    }
-
-    fun stopDisplay(): Boolean = mutable.value.connection == Connection.Ready &&
-        send(Envelope(type = "display", payload = buildJsonObject { put("action", "stop") }))
 
     fun sendKeyboardText(text: String): Boolean {
         val clean = text.take(512)
@@ -275,22 +315,27 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         return (listOf(primary) + fallback.take(7).filter { it.matches(Regex("[0-9.]{7,15}")) }).distinct()
     }
 
-    private fun connect() {
+    private var silentReconnect = false
+
+    private fun connect(silent: Boolean = false) {
         val pc = active
         val details = pairing
         val host = addresses().getOrNull(addressIndex) ?: return
         connectedHost = host
         val port = details?.port ?: pc!!.port
         val fingerprint = details?.fingerprint ?: pc!!.fingerprint
-        mutable.update { it.copy(connection = Connection.Connecting) }
+        if (!silent || mutable.value.connection != Connection.Ready)
+            mutable.update { it.copy(connection = Connection.Connecting) }
         try {
             transport = Transport(host, port, fingerprint, listener)
             val socket = transport?.socket
             authenticationDeadline?.cancel()
             authenticationDeadline = viewModelScope.launch {
-                delay(if (details != null) 125_000L else 15_000L)
-                if (transport?.socket === socket && mutable.value.connection != Connection.Ready)
-                    connectionLost("Connection timed out.", retry = details == null)
+                delay(if (details != null) 125_000L else 45_000L)
+                    if (transport?.socket === socket &&
+                        (mutable.value.connection != Connection.Ready ||
+                            welcomeRevision == null || receivedRevision == null))
+                        connectionLost("Connection timed out.", retry = details == null, silent = silentReconnect)
             }
         } catch (_: IllegalArgumentException) {
             connectionLost("Check the PC address and port.", retry = false)
@@ -301,7 +346,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             viewModelScope.launch {
                 if (transport?.socket !== webSocket) return@launch
-                mutable.update { it.copy(connection = Connection.Authenticating) }
+                if (!silentReconnect)
+                    mutable.update { it.copy(connection = Connection.Authenticating) }
                 val details = pairing
                 if (details != null) {
                     send(Envelope(type = "pair.request", payload = buildJsonObject {
@@ -334,13 +380,6 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (transport?.socket !== webSocket || bytes.size > 4 * 1024 * 1024) return
-            viewModelScope.launch(Dispatchers.Default) {
-                if (transport?.socket === webSocket)
-                    mutable.update { it.copy(displayFrame = bytes.toByteArray()) }
-            }
-        }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             viewModelScope.launch {
@@ -355,14 +394,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 if (mutable.value.connection == Connection.Connecting && addressIndex + 1 < addresses().size) {
                     disconnect()
                     addressIndex++
-                    connect()
+                    connect(silent = silentReconnect)
                     return@launch
                 }
                 if (t is SSLHandshakeException)
                     connectionLost("The PC certificate did not match. Open pairing on the receiver and scan a new code.", retry = false)
                 else connectionLost(if (connectedHost == "127.0.0.1")
                     "USB is disconnected. Plug in the cable and choose Pair over USB on the PC to restore the connection."
-                    else "Cannot reach the PC. Check Wi-Fi and the receiver.")
+                    else "Cannot reach the PC. Check Wi-Fi and the receiver.", silent = true)
             }
         }
     }
@@ -379,16 +418,46 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         send(Envelope(type = "hello", payload = buildJsonObject {
             put("deviceId", pc.deviceId)
             put("token", token)
-            put("appVersion", "0.3.7")
+            put("appVersion", "0.3.12")
         }))
     }
 
     private suspend fun receive(socket: WebSocket, message: Envelope) {
         val payload = message.payload
         when (message.type) {
-            "input.focus" -> mutable.update {
-                it.copy(textInputActive = payload["active"]?.jsonPrimitive?.booleanOrNull == true)
+            "clipboard" -> receiveClipboard(payload["text"]?.jsonPrimitive?.contentOrNull ?: return)
+            "file.offer" -> {
+                val id = payload["id"]?.jsonPrimitive?.contentOrNull ?: return
+                val files = payload["files"]?.jsonArray ?: return
+                files.forEachIndexed { index, _ ->
+                    send(Envelope(type = "file.get", payload = buildJsonObject {
+                        put("id", id); put("index", index)
+                    }))
+                }
             }
+            "file.start" -> {
+                val transfer = payload["transferId"]?.jsonPrimitive?.contentOrNull ?: return
+                val name = payload["name"]?.jsonPrimitive?.contentOrNull ?: return
+                val output = createDownload(name, transfer)
+                if (output != null) incomingFiles[transfer] = output
+            }
+            "file.chunk" -> {
+                val transfer = payload["transferId"]?.jsonPrimitive?.contentOrNull ?: return
+                val data = payload["data"]?.jsonPrimitive?.contentOrNull ?: return
+                incomingFiles[transfer]?.write(Base64.decode(data, Base64.NO_WRAP))
+            }
+            "file.end" -> {
+                val transfer = payload["transferId"]?.jsonPrimitive?.contentOrNull ?: return
+                incomingFiles.remove(transfer)?.close()
+                incomingPendingUris.remove(transfer)?.let { uri ->
+                    val values = android.content.ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    getApplication<Application>().contentResolver.update(uri, values, null, null)
+                }
+            }
+            "input_focus" -> mutable.update { it.copy(textInputActive = true) }
+            "input_blur" -> mutable.update { it.copy(textInputActive = false) }
             "pair.ok" -> {
                 val details = pairing ?: return
                 val id = payload["deviceId"]?.jsonPrimitive?.contentOrNull ?: return
@@ -415,15 +484,15 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 send(Envelope(type = "hello", payload = buildJsonObject {
                     put("deviceId", id)
                     put("token", token)
-                    put("appVersion", "0.3.7")
+                    put("appVersion", "0.3.12")
                 }))
             }
             "welcome" -> {
+                silentReconnect = false
                 welcomeRevision = payload["revision"]?.jsonPrimitive?.longOrNull ?: return
                 mutable.update {
                     it.copy(trackpadSupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true,
-                        quickEditSupported = payload["quickEdit"]?.jsonPrimitive?.booleanOrNull == true,
-                    displaySupported = payload["trackpad"]?.jsonPrimitive?.booleanOrNull == true)
+                        quickEditSupported = payload["quickEdit"]?.jsonPrimitive?.booleanOrNull == true)
                 }
                 becomeReady()
             }
@@ -464,6 +533,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     connectionLost(errorMessage(error), retry = false)
                     return
                 }
+                if (error == "CONNECTION_CLOSED") return
                 pendingInputs.remove(message.id)?.let { keyId ->
                     flash(keyId, payload["ok"]?.jsonPrimitive?.booleanOrNull == true)
                     if (error == "ACTION_FAILED" && mutable.value.layout?.keys?.any {
@@ -493,8 +563,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private fun becomeReady() {
         val revision = welcomeRevision ?: return
         val snapshot = receivedRevision ?: return
-        if (mutable.value.connection == Connection.Ready || snapshot < revision) return
         authenticationDeadline?.cancel()
+        if (mutable.value.connection == Connection.Ready || snapshot < revision) return
         retryIndex = 0
         mutable.update { it.copy(connection = Connection.Ready, notice = null) }
         mutable.value.layout?.let(::fetchIcons)
@@ -503,17 +573,20 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private fun connectionLost(message: String, retry: Boolean = true, silent: Boolean = false) {
         val wasPairing = pairing != null
         pairing = null
-        disconnect()
+        if (silent && retry && active != null) {
+            silentReconnect = true
+            disconnect(preserveReady = true)
+        } else disconnect()
         if (!silent) notice(message)
         if (!retry || wasPairing || active == null) return
-        val waits = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
+        val waits = longArrayOf(2_000, 4_000, 8_000, 15_000, 30_000)
         addressIndex = 0
         val wait = waits[retryIndex.coerceAtMost(waits.lastIndex)]
         retryIndex = (retryIndex + 1).coerceAtMost(waits.lastIndex)
         reconnect?.cancel()
         reconnect = viewModelScope.launch {
             delay(wait)
-            connect()
+            connect(silent = silentReconnect)
         }
     }
 
@@ -570,6 +643,34 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private fun send(request: Envelope) = transport?.socket?.send(deckJson.encodeToString(request)) == true
 
     override fun onCleared() { transport?.close() }
+
+    private fun createDownload(name: String, transfer: String): OutputStream? {
+        val app = getApplication<Application>()
+        val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = android.content.ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/QuickDeck")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return null
+                val output = app.contentResolver.openOutputStream(uri) ?: return null
+                incomingPendingUris[transfer] = uri
+                output
+            } else {
+                val directory = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "QuickDeck")
+                directory.mkdirs()
+                File(directory, safe).outputStream()
+            }
+        } catch (_: Exception) { null }
+    }
+
+    companion object {
+        var lastAppliedClipboard: String? = null
+    }
 }
 
 private fun errorMessage(error: String?): String = when (error) {

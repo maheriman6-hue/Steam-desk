@@ -20,7 +20,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,13 +47,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -73,19 +65,12 @@ internal fun Trackpad(
     supported: Boolean,
     onPointer: (PointerPacket) -> Boolean,
     onHaptic: (TrackpadPulse) -> Unit,
-    onText: (String) -> Boolean = { false },
-    onKey: (List<String>) -> Boolean = { false },
-    textInputActive: Boolean = false,
-    onTextDone: () -> Unit = {},
 ) {
     val enabled = online && supported
     val send by rememberUpdatedState(onPointer)
     val haptic by rememberUpdatedState(onHaptic)
     var mode by rememberSaveable { mutableStateOf(TouchMode.Move) }
     var holding by remember { mutableStateOf(false) }
-    var typedText by rememberSaveable { mutableStateOf("") }
-    val textFocus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current.density
     DisposableEffect(Unit) { onDispose { send(PointerPacket("up")) } }
     LaunchedEffect(holding, enabled) {
@@ -128,47 +113,6 @@ internal fun Trackpad(
         }
     }
 
-    if (textInputActive) {
-        LaunchedEffect(textInputActive) {
-            textFocus.requestFocus()
-            keyboard?.show()
-        }
-        Dialog(onDismissRequest = onTextDone) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Type on the PC", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = typedText,
-                        onValueChange = { next ->
-                            if (next.length > typedText.length)
-                                onText(next.removePrefix(typedText))
-                            else if (next.length < typedText.length)
-                                repeat(typedText.length - next.length) { onKey(listOf("BACKSPACE")) }
-                            typedText = next
-                        },
-                        modifier = Modifier.fillMaxWidth().focusRequester(textFocus),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            onTextDone()
-                            keyboard?.hide()
-                        }),
-                    )
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onTextDone(); keyboard?.hide() },
-                    ) { Text("Done") }
-                }
-            }
-        }
-    }
     Box(Modifier.fillMaxSize()) {
         TouchSurface(touch.fillMaxSize())
     }
@@ -249,7 +193,7 @@ private suspend fun PointerInputScope.trackTouches(
             val y = if (twoFingers) detents((pending.y + lead.y) * scale) else
                 ((pending.y + lead.y) * scale).roundToInt().coerceIn(-512, 512)
             if (x == 0 && y == 0) return
-            val sent = send(if (twoFingers) PointerPacket("scroll", x, -y) else PointerPacket("move", x, y))
+            val sent = send(if (twoFingers) PointerPacket("scroll", x, y) else PointerPacket("move", x, y))
             pending = if (sent) pending - Offset(x / scale, y / scale) else Offset.Zero
             lastSend = SystemClock.elapsedRealtime()
             if (!sent) return

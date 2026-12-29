@@ -78,13 +78,19 @@ internal fun DeckSymbol(name: String, modifier: Modifier, tint: Color = LocalCon
 }
 
 @Composable
-internal fun DeckHeader(title: String, status: String, ready: Boolean, openConnection: () -> Unit) {
+internal fun DeckHeader(title: String, status: String, ready: Boolean, breadcrumb: String,
+    edit: Boolean = false, editing: Boolean = false, editEnabled: Boolean = true,
+    onEdit: () -> Unit = {}, openConnection: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         DeckSymbol("brand", Modifier.size(26.dp), colors.primary)
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(breadcrumb, style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Surface(onClick = openConnection, shape = CircleShape,
             color = if (ready) colors.primaryContainer else colors.surfaceVariant) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -94,6 +100,9 @@ internal fun DeckHeader(title: String, status: String, ready: Boolean, openConne
                     color = if (ready) colors.primary else colors.onSurfaceVariant)
             }
         }
+        if (edit) androidx.compose.material3.FilledTonalButton(
+            enabled = editEnabled, onClick = onEdit,
+        ) { Text(if (editing) "Done" else "Edit") }
     }
 }
 

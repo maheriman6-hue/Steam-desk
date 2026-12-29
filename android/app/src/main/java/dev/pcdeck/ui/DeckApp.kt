@@ -90,7 +90,7 @@ import dev.pcdeck.net.deckJson
 import kotlin.math.roundToInt
 
 private enum class Screen(val title: String) {
-    Deck("Deck"), Trackpad("Trackpad"), Display("Desktop"), Keyboard("Keyboard"), Connect("Connect"), Settings("Settings")
+    Deck("Deck"), Trackpad("Trackpad"), Transfer("Transfer"), Connect("Connect"), Settings("Settings")
 }
 
 @Composable
@@ -98,6 +98,7 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Deck) }
     var scanner by rememberSaveable { mutableStateOf(false) }
     var showDeckOnConnect by rememberSaveable { mutableStateOf(false) }
+    var editMode by rememberSaveable { mutableStateOf(false) }
     val ready = state.connection == Connection.Ready
     val context = LocalContext.current
     val haptics = remember(context) { DeckHaptics(context) }
@@ -152,10 +153,16 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
                                 .padding(horizontal = if (useRail) 12.dp else 16.dp, vertical = if (useRail) 6.dp else 14.dp),
                             verticalArrangement = Arrangement.spacedBy(spacing),
                         ) {
-                            if (!useRail || screen != Screen.Deck || state.layout == null) {
-                                DeckHeader(if (screen == Screen.Deck) stringResource(R.string.app_name) else screen.title,
-                                    connectionLabel(state.connection), ready) { screen = Screen.Connect }
-                            }
+                            val activeName = state.active?.name ?: "User"
+                            val breadcrumb = if (screen == Screen.Deck)
+                                "$activeName.${state.layout?.page?.name ?: "Home"}"
+                            else "$activeName.${screen.title}"
+                            DeckHeader(stringResource(R.string.app_name),
+                                connectionLabel(state.connection), ready, breadcrumb,
+                                edit = screen == Screen.Deck && state.quickEditSupported,
+                                editing = editMode,
+                                editEnabled = !state.editingInFlight,
+                                onEdit = { editMode = !editMode }) { screen = Screen.Connect }
                             state.notice?.let {
                                 Text(it, color = MaterialTheme.colorScheme.secondary,
                                     maxLines = if (screen == Screen.Trackpad && useRail) 2 else Int.MAX_VALUE,
@@ -163,13 +170,11 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
                             }
                             when (screen) {
                                 Screen.Deck -> DeckScreen(state, model, haptics, useRail, deckHeight,
-                                    onConnect = { screen = Screen.Connect })
+                                    editMode, onConnect = { screen = Screen.Connect })
                                 Screen.Trackpad -> Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                                     if (state.settings.haptics) haptics.trackpad(pulse)
-                                }, model::sendKeyboardText, model::sendKeyboardKeys,
-                                    state.textInputActive, model::dismissTextInput)
-                                Screen.Display -> DisplayScreen(state, model)
-                                Screen.Keyboard -> KeyboardScreen(state, model)
+                                })
+                                Screen.Transfer -> TransferScreen(model)
                                 Screen.Connect -> ConnectScreen(state, model, onScan = { scanner = true }, onSelect = {
                                     if (state.active?.deviceId != it.deviceId || !ready) {
                                         showDeckOnConnect = true
@@ -195,10 +200,9 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
 
 @Composable
 private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHaptics, compact: Boolean,
-    deckHeight: androidx.compose.ui.unit.Dp, onConnect: () -> Unit) {
+    deckHeight: androidx.compose.ui.unit.Dp, editMode: Boolean, onConnect: () -> Unit) {
     val layout = state.layout
     val ready = state.connection == Connection.Ready
-    var editMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember(state.active?.deviceId, layout?.page?.id) { mutableStateOf<EditSlot?>(null) }
     editing?.let { target ->
         QuickEdit(target, onClose = { editing = null }, onSave = model::quickEdit)
@@ -214,27 +218,6 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
             }
         }
         return
-    }
-    var guide by remember(layout.page?.id) { mutableStateOf(false) }
-    if (guide) KeyGuide(layout, state.icons, state.live) { guide = false }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (compact) TextButton(onClick = onConnect) {
-            DeckSymbol("brand", Modifier.size(20.dp))
-            Text("  " + connectionLabel(state.connection), style = MaterialTheme.typography.labelMedium)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(layout.profile?.name ?: "Default", style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!compact) Text(listOfNotNull(state.active?.name, layout.page?.name).joinToString("  ·  "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (layout.keys.isNotEmpty()) TextButton(onClick = { guide = true }) { Text("Key guide") }
-        if (state.quickEditSupported) androidx.compose.material3.FilledTonalButton(
-            enabled = ready && !state.editingInFlight, onClick = { editMode = !editMode }) {
-            Text(if (editMode) "Done" else "Edit")
-        }
     }
     if (!ready) Text("Shortcuts are disabled while the PC is offline.")
     if (layout.keys.isEmpty() && !editMode && ready) Text(
@@ -273,8 +256,7 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
         ) {
             Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                 if (state.settings.haptics) haptics.trackpad(pulse)
-            }, model::sendKeyboardText, model::sendKeyboardKeys,
-                state.textInputActive, model::dismissTextInput)
+            })
         }
     }
 }

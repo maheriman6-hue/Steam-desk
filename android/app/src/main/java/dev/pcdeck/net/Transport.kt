@@ -46,7 +46,7 @@ class Transport(host: String, port: Int, fingerprint: String, listener: WebSocke
         .sslSocketFactory(ssl.socketFactory, trust)
         // The QR code pins the exact certificate, even as the PC's IP address changes.
         .hostnameVerifier { _, _ -> true }
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(60, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS)
         .build()
 

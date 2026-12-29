@@ -29,7 +29,7 @@ internal sealed class RemotePointer(
             var kind = ReadString(payload, "kind");
             lock (owner.gate)
             {
-                if (closed) return "AUTH_FAILED";
+                if (closed) return "CONNECTION_CLOSED";
                 lastInput = Environment.TickCount64;
                 switch (kind)
                 {

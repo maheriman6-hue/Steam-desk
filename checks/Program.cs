@@ -78,6 +78,11 @@ try
     var modifiers = new System.Collections.Concurrent.ConcurrentQueue<string>();
     var pointer = new RemotePointer((x, y, amount, flags) => { mouseEvents.Enqueue((x, y, amount, flags)); return true; },
         () => { modifiers.Enqueue("shift down"); return [0x10]; }, _ => modifiers.Enqueue("shift up"));
+    var closedPointer = pointer.CreateSession();
+    closedPointer.Close();
+    var closedPayload = JsonSerializer.SerializeToElement(new { kind = "move", x = 1, y = 1 });
+    if (closedPointer.Handle(closedPayload) != "CONNECTION_CLOSED")
+        throw new Exception("A closed pointer session was not separated from authorization failure.");
     var icons = new IconRegistry(Path.Combine(data, "icons"));
     var server = new DeckServer(store, pairing, async (title, _) =>
     {
@@ -224,6 +229,10 @@ try
         if (initialPush.GetProperty("payload").Deserialize<Layout>(DeckStore.Json)?.Page.Keys.Length != starter.Page.Keys.Length)
             throw new Exception("The starter preset was not supplied on reconnect.");
         fresh.Abort();
+        using var reconnect = await Connect();
+        Check(await Request(reconnect, "hello", new { deviceId = second.DeviceId, token = second.Token }), "welcome");
+        Check(await Read(reconnect), "layout");
+        reconnect.Abort();
     }
 
     async Task VerifyButtonExecutes()

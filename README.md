@@ -1,11 +1,21 @@
 # QuickDeck
 
-## QuickDeck 0.3.7
+## QuickDeck 0.3.12
 
 - Portrait phones show the live trackpad directly in the deck instead of extra Trackpad/Desktop buttons or a volume dial.
 - Trackpad and Desktop controls include a live PC keyboard field. Tapping the Desktop view focuses it and opens the Android keyboard immediately.
 - Portrait Trackpad shows only the full-size touch surface. Mouse buttons, mode chips, and the permanent keyboard box are removed.
 - The PC keyboard opens automatically only while Windows has a text caret/focus.
+- PC clipboard text syncs to the phone clipboard. Phone clipboard text syncs to Windows.
+- Trackpad pointer-session closure no longer appears as device revocation.
+- Same-device reconnect uses the existing credential and returns the layout without authorization failure.
+- Ping interval is 60 seconds with 45-second authentication/layout grace.
+- Reconnect backoff starts at 2 seconds and reaches 30 seconds.
+- Header shows the active PC and page, such as IMAN.Home.
+- Key guide button removed from the default deck.
+- Two-finger vertical scroll direction is reversed.
+- Files copied on Windows are sent to the phone Downloads/QuickDeck folder.
+- Files selected on the phone Transfer screen are saved to Windows Downloads/QuickDeck.
 - Trackpad motion uses velocity smoothing, short directional prediction, 16 ms motion flushing, and longer Wi-Fi keepalive/retry handling.
 - Android TV and Leanback devices can launch QuickDeck and use D-pad navigation, Trackpad mode, keyboard shortcuts, and text typing.
 - Desktop view streams a selectable Windows monitor to the phone at adjustable quality. Use Trackpad mode for mouse movement and clicks beside the stream.

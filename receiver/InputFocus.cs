@@ -4,6 +4,37 @@ namespace PCDeck;
 
 internal static class InputFocus
 {
+    private static readonly Guid CUIAutomationClsId = new("FF48DBA4-60EF-4201-AA87-54103EEF594E");
+    private static readonly Guid IUIAutomationGuid = new("30CBE57D-D9D9-4E3A-9F54-09D2E2D901B6");
+
+    [ComImport, Guid("30CBE57D-D9D9-4E3A-9F54-09D2E2D901B6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomation
+    {
+        int CompareElements(object element1, object element2, out bool equal);
+        int CompareRuntimeIds(object runtimeId1, object runtimeId2, out bool equal);
+        int GetRootElement(out IUIAutomationElement element);
+        int ElementFromHandle(IntPtr hwnd, out IUIAutomationElement element);
+        int ElementFromPoint(tagPOINT point, out IUIAutomationElement element);
+        int GetFocusedElement(out IUIAutomationElement element);
+    }
+
+    [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationElement
+    {
+        int SetFocus();
+        int GetRuntimeId(out object runtimeId);
+        int FindFirst(int scope, object condition, out IUIAutomationElement element);
+        int FindAll(int scope, object condition, out object found);
+        int GetCurrentPropertyValue(int propertyId, out object value);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct tagPOINT { public int X, Y; }
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context,
+        ref Guid iid, out IUIAutomation automation);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
@@ -38,6 +69,20 @@ internal static class InputFocus
 
     public static bool TextInputActive()
     {
+        try
+        {
+            Guid clsid = CUIAutomationClsId;
+            Guid iid = IUIAutomationGuid;
+            if (CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out IUIAutomation automation) == 0 &&
+                automation.GetFocusedElement(out IUIAutomationElement focused) == 0 &&
+                focused.GetCurrentPropertyValue(30003, out object value) == 0)
+            {
+                int controlType = value is int number ? number : Convert.ToInt32(value);
+                if (controlType is 50004 or 50030 or 50003) return true;
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or
+            ArgumentException or InvalidCastException) { }
         nint foreground = GetForegroundWindow();
         if (foreground == 0) return false;
         uint thread = GetWindowThreadProcessId(foreground, out _);
