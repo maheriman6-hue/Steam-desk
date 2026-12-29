@@ -67,6 +67,8 @@ data class DeckState(
     val dial: DialState = DialState(),
     val icons: Map<String, ByteArray> = emptyMap(),
     val textInputActive: Boolean = false,
+    val inputFocusCount: Int = 0,
+    val initialInputFocus: Boolean = false,
     val notice: String? = null,
 )
 
@@ -272,9 +274,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
 
     fun sendKeyboardText(text: String): Boolean {
-        val clean = text.take(512)
-        return clean.isNotEmpty() && mutable.value.connection == Connection.Ready &&
-            send(Envelope(type = "keyboard", payload = buildJsonObject { put("text", clean) }))
+        if (text.isEmpty() || mutable.value.connection != Connection.Ready) return false
+        return text.chunked(512).all { part ->
+            send(Envelope(type = "keyboard", payload = buildJsonObject { put("text", part) }))
+        }
     }
 
     fun sendKeyboardKeys(keys: List<String>): Boolean {
@@ -467,7 +470,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     getApplication<Application>().contentResolver.update(uri, values, null, null)
                 }
             }
-            "input_focus" -> mutable.update { it.copy(textInputActive = true) }
+            "input_focus" -> mutable.update {
+                it.copy(
+                    textInputActive = true,
+                    inputFocusCount = it.inputFocusCount + 1,
+                    initialInputFocus = payload["initial"]?.jsonPrimitive?.booleanOrNull == true,
+                )
+            }
             "input_blur" -> mutable.update { it.copy(textInputActive = false) }
             "pair.ok" -> {
                 val details = pairing ?: return

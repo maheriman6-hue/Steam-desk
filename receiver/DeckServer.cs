@@ -14,6 +14,9 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     private const int MaxMessage = 128 * 1024;
     private readonly ConcurrentDictionary<Connection, string> authenticated = new();
     private bool textInputActive;
+    private bool checkingInputFocus;
+    private long resendInputFocusAt;
+    private long initialInputFocusAt;
     private readonly SemaphoreSlim approvalGate = new(1);
     private int refreshingVolume;
     private string? clipboardText;
@@ -29,13 +32,24 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
 
     public async Task RefreshInputFocus()
     {
-        bool active = InputFocus.TextInputActive();
-        if (active == textInputActive) return;
-        textInputActive = active;
-        foreach (var peer in authenticated.Keys)
+        if (checkingInputFocus || authenticated.IsEmpty) return;
+        checkingInputFocus = true;
+        try
         {
-            await TrySend(peer, active ? "input_focus" : "input_blur", new { });
+            bool active = await Task.Run(InputFocus.TextInputActive);
+            long due = Interlocked.Read(ref resendInputFocusAt);
+            bool resend = due != 0 && Environment.TickCount64 >= due;
+            if (resend) Interlocked.CompareExchange(ref resendInputFocusAt, 0, due);
+            long initialDue = Interlocked.Read(ref initialInputFocusAt);
+            bool initial = initialDue != 0 && Environment.TickCount64 >= initialDue;
+            if (initial) Interlocked.CompareExchange(ref initialInputFocusAt, 0, initialDue);
+            if (active == textInputActive && !(resend && active)) return;
+            textInputActive = active;
+            foreach (var peer in authenticated.Keys)
+                await TrySend(peer, active ? "input_focus" : "input_blur",
+                    active ? (object)new { initial } : new { });
         }
+        finally { checkingInputFocus = false; }
     }
 
     public async Task RefreshClipboard()
@@ -117,7 +131,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 var id = ReadString(root, "id", 64);
                 if (id is null) break;
                 var type = ReadString(root, "type", 32);
-                bool isPointer = deviceId is not null && type == "pointer";
+                bool isPointer = deviceId is not null && type is "pointer" or "keyboard";
                 if (!session.TakeRequest(isPointer))
                 {
                     if (!isPointer)
@@ -162,6 +176,8 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                     // Covers layout edits made while welcome and registration race.
                     await session.Send("layout", Guid.NewGuid().ToString("N"), store.Snapshot);
                     PhoneConnected?.Invoke();
+                    Interlocked.Exchange(ref resendInputFocusAt, Environment.TickCount64);
+                    Interlocked.Exchange(ref initialInputFocusAt, Environment.TickCount64);
                     continue;
                 }
 
@@ -281,6 +297,8 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 else if (type == "pointer")
                 {
                     if (session.Pointer.Handle(payload) is { } error) await session.Result(id, error);
+                    else if (ReadString(payload, "kind", 8) == "click")
+                        Interlocked.Exchange(ref resendInputFocusAt, Environment.TickCount64 + 300);
                 }
                 else if (type == "display")
                 {

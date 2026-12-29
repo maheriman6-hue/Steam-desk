@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -128,7 +129,9 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
             Scanner(onCode = ::scanned, onBack = { scanner = false })
         } else {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                val useRail = maxWidth >= 380.dp && maxWidth > maxHeight
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val keyboard = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+                val useRail = maxWidth >= 380.dp && maxWidth > maxHeight + keyboard
                 val spacing = if (useRail) 6.dp else 14.dp
                 val deckHeight = if (useRail) (maxHeight - 74.dp).coerceAtLeast(144.dp) else 540.dp
                 Row(Modifier.fillMaxSize()) {

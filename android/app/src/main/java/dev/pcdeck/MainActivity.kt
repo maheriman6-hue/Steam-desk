@@ -27,12 +27,22 @@ class MainActivity : ComponentActivity() {
     private lateinit var hiddenInput: EditText
     private var suppressInput = false
     private var previousInput = ""
+    private val padding = " ".repeat(16)
+    private var suppressStartupFocus = true
     private lateinit var clipboard: ClipboardManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         if (text != null && text != DeckViewModel.lastAppliedClipboard)
             model.sendClipboard(text)
         DeckViewModel.lastAppliedClipboard = null
+    }
+
+    private fun resetHiddenInput() {
+        suppressInput = true
+        hiddenInput.setText(padding)
+        hiddenInput.setSelection(padding.length)
+        previousInput = padding
+        suppressInput = false
     }
 
     override fun onStop() {
@@ -48,8 +58,10 @@ class MainActivity : ComponentActivity() {
         clipboard.addPrimaryClipChangedListener(clipboardListener)
         hiddenInput = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             layoutParams = ViewGroup.LayoutParams(1, 1)
             alpha = 0f
             isFocusable = true
@@ -64,31 +76,31 @@ class MainActivity : ComponentActivity() {
             override fun afterTextChanged(s: Editable?) {
                 if (suppressInput) return
                 val current = s?.toString().orEmpty()
-                if (current.length < previousInput.length)
-                    repeat(previousInput.length - current.length) {
-                        model.sendKeyboardKeys(listOf("BACKSPACE"))
-                    }
-                else if (current.length > previousInput.length)
-                    model.sendKeyboardText(current.substring(previousInput.length))
+                val same = current.commonPrefixWith(previousInput).length
+                val removed = previousInput.codePointCount(same, previousInput.length)
+                val edit = "\b".repeat(removed) + current.substring(same)
+                if (edit.isNotEmpty()) model.sendKeyboardText(edit)
                 previousInput = current
-                if (current.isNotEmpty()) {
-                    suppressInput = true
-                    hiddenInput.setText("")
-                    previousInput = ""
-                    suppressInput = false
-                }
+                if (current.length < 4 || current.length > 400) hiddenInput.post { resetHiddenInput() }
             }
         })
+        resetHiddenInput()
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
-            LaunchedEffect(state.textInputActive) {
+            LaunchedEffect(state.textInputActive, state.inputFocusCount) {
                 val imm = getSystemService(InputMethodManager::class.java)
                 if (state.textInputActive) {
+                    if (state.initialInputFocus && suppressStartupFocus) {
+                        suppressStartupFocus = false
+                        return@LaunchedEffect
+                    }
+                    suppressStartupFocus = false
+                    resetHiddenInput()
                     hiddenInput.requestFocus()
-                    imm.showSoftInput(hiddenInput, InputMethodManager.SHOW_IMPLICIT)
+                    hiddenInput.post { imm.showSoftInput(hiddenInput, 0) }
                 } else {
+                    imm.hideSoftInputFromWindow(hiddenInput.windowToken, 0)
                     hiddenInput.clearFocus()
-                    imm.hideSoftInputFromWindow(hiddenInput.windowToken, InputMethodManager.HIDE_IMPLICIT_ONLY)
                 }
             }
             SideEffect {

@@ -237,8 +237,8 @@ internal static class ActionEngine
 
     public static bool SendText(string text)
     {
-        var inputs = text.SelectMany(character => character == '\n'
-            ? new[] { Key(0x0D, 0), Key(0x0D, 2) }
+        var inputs = text.SelectMany(character => character is '\n' or '\b'
+            ? new[] { Key((ushort)(character == '\n' ? 0x0D : 0x08), 0), Key((ushort)(character == '\n' ? 0x0D : 0x08), 2) }
             : new[] { Key(0, 4, character), Key(0, 6, character) }).ToArray();
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
         if (sent % 2 == 1)
