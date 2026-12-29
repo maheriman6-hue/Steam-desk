@@ -80,6 +80,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private var reconnect: Job? = null
     private var authenticationDeadline: Job? = null
     private var retryIndex = 0
+    private var stableReset: Job? = null
+    private var socketOpened = false
     private var addressIndex = 0
     private var connectedHost: String? = null
     private var currentEdit: String? = null
@@ -231,6 +233,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun disconnect(preserveReady: Boolean = false) {
         authenticationDeadline?.cancel()
+        stableReset?.cancel()
         welcomeRevision = null
         receivedRevision = null
         val previous = transport
@@ -322,6 +325,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val details = pairing
         val host = addresses().getOrNull(addressIndex) ?: return
         connectedHost = host
+        socketOpened = false
         val port = details?.port ?: pc!!.port
         val fingerprint = details?.fingerprint ?: pc!!.fingerprint
         if (!silent || mutable.value.connection != Connection.Ready)
@@ -346,6 +350,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             viewModelScope.launch {
                 if (transport?.socket !== webSocket) return@launch
+                socketOpened = true
                 if (!silentReconnect)
                     mutable.update { it.copy(connection = Connection.Authenticating) }
                 val details = pairing
@@ -381,6 +386,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
 
 
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            android.util.Log.w("QDSocket", "closing: $code $reason")
+            webSocket.close(1000, null)
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             viewModelScope.launch {
                 if (transport?.socket === webSocket)
@@ -389,10 +399,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            android.util.Log.w("QDSocket", "failure: queued=${webSocket.queueSize()}", t)
             viewModelScope.launch {
                 if (transport?.socket !== webSocket) return@launch
-                if (mutable.value.connection == Connection.Connecting && addressIndex + 1 < addresses().size) {
-                    disconnect()
+                if (!socketOpened && addressIndex + 1 < addresses().size) {
+                    disconnect(preserveReady = silentReconnect)
                     addressIndex++
                     connect(silent = silentReconnect)
                     return@launch
@@ -529,6 +540,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             "result" -> {
                 iconRequests.remove(message.id)
                 val error = payload["errorCode"]?.jsonPrimitive?.contentOrNull
+                if (error == "AUTH_FAILED" && welcomeRevision != null) {
+                    connectionLost(errorMessage(error), retry = true, silent = true)
+                    return
+                }
                 if (error in setOf("AUTH_FAILED", "PAIR_DENIED", "VERSION_UNSUPPORTED")) {
                     connectionLost(errorMessage(error), retry = false)
                     return
@@ -564,8 +579,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val revision = welcomeRevision ?: return
         val snapshot = receivedRevision ?: return
         authenticationDeadline?.cancel()
-        if (mutable.value.connection == Connection.Ready || snapshot < revision) return
-        retryIndex = 0
+        if (snapshot < revision) return
+        if (stableReset?.isActive != true) stableReset = viewModelScope.launch {
+            delay(30_000)
+            retryIndex = 0
+        }
+        if (mutable.value.connection == Connection.Ready) return
         mutable.update { it.copy(connection = Connection.Ready, notice = null) }
         mutable.value.layout?.let(::fetchIcons)
     }

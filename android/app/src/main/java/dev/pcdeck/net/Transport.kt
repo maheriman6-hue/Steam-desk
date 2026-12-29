@@ -48,6 +48,7 @@ class Transport(host: String, port: Int, fingerprint: String, listener: WebSocke
         .hostnameVerifier { _, _ -> true }
         .pingInterval(60, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
     val socket: WebSocket = client.newWebSocket(Request.Builder().url(

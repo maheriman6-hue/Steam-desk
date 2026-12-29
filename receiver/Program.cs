@@ -61,7 +61,7 @@ internal static class Program
         var app = builder.Build();
         app.UseWebSockets(new WebSocketOptions
         {
-            KeepAliveInterval = TimeSpan.FromSeconds(10), KeepAliveTimeout = TimeSpan.FromSeconds(10)
+            KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(90)
         });
         app.Map("/deck", server.Serve);
         app.StartAsync().GetAwaiter().GetResult();

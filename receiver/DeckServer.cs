@@ -34,8 +34,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         textInputActive = active;
         foreach (var peer in authenticated.Keys)
         {
-            await peer.Send(active ? "input_focus" : "input_blur",
-                Guid.NewGuid().ToString("N"), new { });
+            await TrySend(peer, active ? "input_focus" : "input_blur", new { });
         }
     }
 
@@ -47,7 +46,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 clipboardText = snapshot.Text;
                 if (snapshot.Text is { } text)
                     foreach (var peer in authenticated.Keys)
-                        await peer.Send("clipboard", Guid.NewGuid().ToString("N"), new { text });
+                        await TrySend(peer, "clipboard", new { text });
             }
             string signature = string.Join("\n", snapshot.Files);
             if (signature != clipboardFiles)
@@ -63,10 +62,21 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                         size = File.Exists(path) ? new FileInfo(path).Length : 0
                     }).ToArray();
                     foreach (var peer in authenticated.Keys)
-                        await peer.Send("file.offer", Guid.NewGuid().ToString("N"), new { id, files });
+                        await TrySend(peer, "file.offer", new { id, files });
                 }
+
             }
         }
+
+    private static async Task TrySend<T>(Connection peer, string type, T payload)
+    {
+        try { await peer.Send(type, Guid.NewGuid().ToString("N"), payload); }
+        catch (Exception error) when (error is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            Log($"send {type}: {error.GetType().Name}: {error.Message}");
+            peer.Abort();
+        }
+    }
 
     public async Task Serve(HttpContext context)
     {
@@ -78,7 +88,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         using var session = new Connection(socket, context.RequestAborted, pointer.CreateSession());
-        var messages = Channel.CreateBounded<JsonDocument>(new BoundedChannelOptions(16)
+        var messages = Channel.CreateBounded<JsonDocument>(new BoundedChannelOptions(256)
         {
             SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait
         });
@@ -107,10 +117,17 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 var id = ReadString(root, "id", 64);
                 if (id is null) break;
                 var type = ReadString(root, "type", 32);
-                if (!session.TakeRequest(deviceId is not null && type == "pointer"))
+                bool isPointer = deviceId is not null && type == "pointer";
+                if (!session.TakeRequest(isPointer))
                 {
-                    await session.Result(id, "RATE_LIMITED");
-                    break;
+                    if (!isPointer)
+                    {
+                        Log("closing: RATE_LIMITED");
+                        await session.Result(id, "RATE_LIMITED");
+                        break;
+                    }
+                    if (root.TryGetProperty("payload", out var extra) && ReadString(extra, "kind", 8) is "move" or "scroll")
+                        continue;
                 }
                 if (!root.TryGetProperty("v", out var version) || version.ValueKind != JsonValueKind.Number ||
                     !version.TryGetInt32(out int number) || number != 1)
@@ -312,7 +329,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
             }
         }
         catch (Exception error) when (error is OperationCanceledException or WebSocketException or JsonException or
-            InvalidDataException or IOException or ChannelClosedException) { }
+            InvalidDataException or IOException or ChannelClosedException) { Log($"session: {error.GetType().Name}: {error.Message}"); }
         finally
         {
             authenticated.TryRemove(session, out _);
@@ -497,15 +514,14 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         {
             while (!session.Token.IsCancellationRequested && await Receive(socket, session.Token) is { } message)
             {
-                if (output.TryWrite(message)) continue;
-                message.Dispose();
-                session.Abort();
-                break;
+                try { await output.WriteAsync(message, session.Token); }
+                catch { message.Dispose(); throw; }
             }
         }
         catch (Exception error) when (error is OperationCanceledException or WebSocketException or
             JsonException or InvalidDataException or IOException)
         {
+            Log($"receive: {error.GetType().Name}: {error.Message}");
             session.Abort();
         }
         finally
@@ -529,6 +545,15 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
             body.Write(buffer.AsSpan(0, part.Count));
         } while (!part.EndOfMessage);
         return JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length));
+    }
+
+    private static void Log(string text)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "quickdeck-connection.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {text}{Environment.NewLine}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     private sealed class Connection(WebSocket socket, CancellationToken requestToken, RemotePointer.Session pointer) : IDisposable
@@ -559,11 +584,14 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
 
         public CancellationToken Token => abort.Token;
         public RemotePointer.Session Pointer => pointer;
-        private readonly FixedWindowRateLimiter pointerLimit = new(new()
-        { PermitLimit = 120, Window = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0 });
+        private readonly TokenBucketRateLimiter pointerLimit = new(new()
+        {
+            TokenLimit = 600, TokensPerPeriod = 200, ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+            AutoReplenishment = true, QueueLimit = 0
+        });
         public bool TakeRequest(bool motion)
         {
-            using var lease = (motion ? pointerLimit : limit).AttemptAcquire();
+            using var lease = motion ? pointerLimit.AttemptAcquire() : limit.AttemptAcquire();
             return lease.IsAcquired;
         }
         public bool Hold(string id, string[] names)
@@ -698,7 +726,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
         public async Task Send<T>(string type, string id, T payload)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(3));
+            deadline.CancelAfter(TimeSpan.FromSeconds(60));
             await sendGate.WaitAsync(deadline.Token);
             try
             {
