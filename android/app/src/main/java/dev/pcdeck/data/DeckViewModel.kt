@@ -165,7 +165,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (runCatching { storage.savePreferences(value) }.isFailure) notice("Could not save preferences.")
         }
+
     }
+
+    fun backgroundCopyEnabled(): Boolean = mutable.value.settings.backgroundCopy
 
     fun notice(value: String?) { mutable.update { it.copy(notice = value) } }
     private var pendingClipboard: String? = null
@@ -625,12 +628,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             delay(30_000)
             retryIndex = 0
         }
+        if (mutable.value.connection != Connection.Ready)
+            mutable.update { it.copy(connection = Connection.Ready, notice = null) }
         pendingClipboard?.let { text ->
             pendingClipboard = null
             sendClipboard(text)
         }
         if (mutable.value.connection == Connection.Ready) return
-        mutable.update { it.copy(connection = Connection.Ready, notice = null) }
         mutable.value.layout?.let(::fetchIcons)
     }
 

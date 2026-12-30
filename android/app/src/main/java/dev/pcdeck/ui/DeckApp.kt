@@ -85,6 +85,9 @@ import dev.pcdeck.data.DeckViewModel
 import dev.pcdeck.domain.DeckKey
 import dev.pcdeck.domain.Layout
 import dev.pcdeck.domain.Preferences
+import dev.pcdeck.QuickDeckBridge
+import android.provider.Settings
+import android.Manifest
 import dev.pcdeck.domain.PairDetails
 import dev.pcdeck.domain.SavedPc
 import dev.pcdeck.domain.VolumeState
@@ -603,11 +606,31 @@ private fun ConnectScreen(state: DeckState, model: DeckViewModel, onScan: () -> 
 @Composable
 private fun SettingsScreen(state: DeckState, model: DeckViewModel, haptics: DeckHaptics) {
     val settings = state.settings
+    val context = LocalContext.current
+    val readLogs = context.checkSelfPermission(Manifest.permission.READ_LOGS) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    val overlay = Settings.canDrawOverlays(context)
+    val backgroundStatus = when {
+        !settings.backgroundCopy -> "Off"
+        !readLogs || !overlay -> "Needs setup"
+        QuickDeckBridge.logReaderRunning -> "On"
+        else -> "Open QuickDeck once"
+    }
     Panel {
         Text("Touch", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         SettingSwitch("Haptic feedback", settings.haptics) { model.preferences(settings.copy(haptics = it)) }
         if (haptics.available) TextButton(onClick = { haptics.click(test = true) }) { Text("Test vibration") }
         else Text("This device has no available vibration motor.")
+    }
+    Panel {
+        Text("Clipboard", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        SettingSwitch("Copy in background", settings.backgroundCopy) {
+            model.preferences(settings.copy(backgroundCopy = it))
+            if (it) QuickDeckBridge.startLogReader(context)
+            else QuickDeckBridge.stopLogReader(context)
+        }
+        Text(backgroundStatus, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Panel {
         Text("Display", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)

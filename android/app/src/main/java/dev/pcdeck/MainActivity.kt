@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         if (text != null && text != DeckViewModel.lastAppliedClipboard)
-            model.sendClipboard(text)
+            QuickDeckBridge.sendClipboard(text)
         DeckViewModel.lastAppliedClipboard = null
     }
 
@@ -49,13 +49,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         model.releasePointer()
-        clipboard.removePrimaryClipChangedListener(clipboardListener)
         super.onStop()
     }
 
     override fun onStart() {
         super.onStart()
-        clipboard.addPrimaryClipChangedListener(clipboardListener)
+        QuickDeckBridge.startLogReader(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -63,7 +62,7 @@ class MainActivity : ComponentActivity() {
         if (!hasFocus) return
         val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         if (text != null && text != DeckViewModel.lastSyncedClipboard) {
-            model.sendClipboard(text)
+            QuickDeckBridge.sendClipboard(text)
         }
     }
 

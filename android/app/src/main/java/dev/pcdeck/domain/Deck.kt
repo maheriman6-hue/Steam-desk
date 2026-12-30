@@ -127,4 +127,5 @@ data class Preferences(
     val acceleration: Float = 0f,
     val smoothing: Float = 1f,
     val tapTime: Float = 1f,
+    val backgroundCopy: Boolean = false,
 )

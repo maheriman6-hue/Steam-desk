@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.os.Bundle
 import android.widget.Toast
+import dev.pcdeck.data.DeckViewModel
 
 class SendClipboardActivity : Activity() {
     private var handled = false
@@ -17,9 +18,16 @@ class SendClipboardActivity : Activity() {
         handled = true
         val text = getSystemService(ClipboardManager::class.java)
             .primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        val auto = intent.getBooleanExtra("auto", false)
+        val sensitive = getSystemService(ClipboardManager::class.java)
+            .primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+        if (auto && (text == DeckViewModel.lastSyncedClipboard || sensitive)) {
+            finish()
+            return
+        }
         val sent = text.isNotEmpty() && QuickDeckBridge.sendClipboard(text)
         val pending = text.isNotEmpty() && !sent && QuickDeckBridge.hasPendingClipboard()
-        Toast.makeText(this,
+        if (!auto) Toast.makeText(this,
             if (sent) "Sent to PC" else if (pending) "Will send when connected" else "Not connected",
             Toast.LENGTH_SHORT).show()
         finish()

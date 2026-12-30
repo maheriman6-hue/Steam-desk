@@ -32,6 +32,21 @@ QuickDeck (Steam-desk) turns an Android phone into a shortcut deck and trackpad 
 3. Choose **Pair over Wi-Fi** or **Pair over USB** on Windows. In the Android app, open **Connect → Scan pairing code** and scan the Windows QR code.
 4. Approve the device on Windows. The active deck appears on the phone automatically. Tap a shortcut to run it on Windows. For example, try the starter media keys, or make an **Open program** shortcut and choose an installed app from the Windows picker.
 
+### Background clipboard copy setup
+
+On Android 10+, QuickDeck cannot read the clipboard while it has no focus. To copy text in another app and paste it on Windows without opening QuickDeck:
+
+1. Connect the phone by USB and run:
+
+       adb shell pm grant dev.pcdeck android.permission.READ_LOGS
+       adb shell appops set dev.pcdeck SYSTEM_ALERT_WINDOW allow
+       adb shell am force-stop dev.pcdeck
+
+2. Open QuickDeck once and tap **Allow** on the device-log access message.
+3. In QuickDeck Settings, turn on **Copy in background**.
+
+The status should become **On**. If setup is incomplete, it shows **Needs setup**. The manual "Copy to PC" and "Send clipboard" actions remain available.
+
 If the Windows window is hidden, double-click the QuickDeck tray icon, or start the receiver again to reopen the window.
 
 ## App shortcuts
