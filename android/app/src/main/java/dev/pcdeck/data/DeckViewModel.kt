@@ -19,6 +19,7 @@ import dev.pcdeck.domain.PhoneEdit
 import dev.pcdeck.ui.PointerPacket
 import kotlinx.serialization.json.encodeToJsonElement
 import dev.pcdeck.domain.SavedPc
+import dev.pcdeck.QuickDeckBridge
 import dev.pcdeck.net.Envelope
 import dev.pcdeck.net.Transport
 import dev.pcdeck.net.deckJson
@@ -130,6 +131,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
         mutable.update { it.copy(pcs = it.pcs.filterNot { item -> item.deviceId == pc.deviceId }) }
         viewModelScope.launch { persistPcs(active?.deviceId, pc.deviceId) }
+        QuickDeckBridge.stopService(getApplication())
     }
 
     fun pair(details: PairDetails) {
@@ -149,6 +151,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         selectPc(pc)
     }
 
+    fun disconnectPc() {
+        resetConnection()
+        active = null
+        mutable.update { it.copy(active = null, layout = null, feedback = emptyMap(), notice = null) }
+        QuickDeckBridge.stopService(getApplication())
+    }
+
     fun preferences(value: Preferences) {
         mutable.update { it.copy(settings = value) }
         viewModelScope.launch {
@@ -163,8 +172,9 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     fun receiveClipboard(text: String) {
         val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("QuickDeck", text))
         lastAppliedClipboard = text
+        lastSyncedClipboard = text
+        clipboard.setPrimaryClip(ClipData.newPlainText("QuickDeck", text))
     }
 
     fun sendFile(uri: Uri): Boolean {
@@ -324,6 +334,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private var silentReconnect = false
 
     private fun connect(silent: Boolean = false) {
+        QuickDeckBridge.startService(getApplication())
         val pc = active
         val details = pairing
         val host = addresses().getOrNull(addressIndex) ?: return
@@ -432,7 +443,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         send(Envelope(type = "hello", payload = buildJsonObject {
             put("deviceId", pc.deviceId)
             put("token", token)
-            put("appVersion", "0.3.12")
+            put("appVersion", "0.3.13")
         }))
     }
 
@@ -504,7 +515,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 send(Envelope(type = "hello", payload = buildJsonObject {
                     put("deviceId", id)
                     put("token", token)
-                    put("appVersion", "0.3.12")
+                    put("appVersion", "0.3.13")
                 }))
             }
             "welcome" -> {
@@ -670,7 +681,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun send(request: Envelope) = transport?.socket?.send(deckJson.encodeToString(request)) == true
 
-    override fun onCleared() { transport?.close() }
+    override fun onCleared() {
+        transport?.close()
+        QuickDeckBridge.stopService(getApplication())
+    }
 
     private fun createDownload(name: String, transfer: String): OutputStream? {
         val app = getApplication<Application>()
@@ -698,6 +712,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         var lastAppliedClipboard: String? = null
+        var lastSyncedClipboard: String? = null
     }
 }
 

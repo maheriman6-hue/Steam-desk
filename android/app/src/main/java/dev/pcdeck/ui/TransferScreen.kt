@@ -19,7 +19,7 @@ internal fun TransferScreen(model: DeckViewModel) {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Clipboard")
-        Text("PC clipboard text is copied to the phone automatically. Phone clipboard text is pasted to the PC automatically.")
+        Text("PC clipboard text is copied to the phone while QuickDeck runs in the background. Phone clipboard text is sent to PC through the selection menu, notification button, or when QuickDeck regains focus.")
         Text("Files")
         OutlinedButton(
             modifier = Modifier.fillMaxWidth(),

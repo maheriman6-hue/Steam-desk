@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,8 +34,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var clipboard: ClipboardManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-        if (text != null && text != DeckViewModel.lastAppliedClipboard)
-            model.sendClipboard(text)
+        if (text != null && text != DeckViewModel.lastAppliedClipboard) {
+            if (model.sendClipboard(text)) DeckViewModel.lastSyncedClipboard = text
+        }
         DeckViewModel.lastAppliedClipboard = null
     }
 
@@ -51,11 +54,28 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onStart() {
+        super.onStart()
+        clipboard.addPrimaryClipChangedListener(clipboardListener)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        if (text != null && text != DeckViewModel.lastSyncedClipboard) {
+            if (model.sendClipboard(text)) DeckViewModel.lastSyncedClipboard = text
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         clipboard = getSystemService(ClipboardManager::class.java)
-        clipboard.addPrimaryClipChangedListener(clipboardListener)
+        QuickDeckBridge.attach(model)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            ActivityCompat.requestPermissions(this,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         hiddenInput = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or

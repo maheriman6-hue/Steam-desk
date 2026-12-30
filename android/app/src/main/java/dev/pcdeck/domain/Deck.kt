@@ -118,4 +118,13 @@ data class SavedPc(
 )
 
 @Serializable
-data class Preferences(val haptics: Boolean = true, val keepAwake: Boolean = true, val brightness: Float? = null)
+data class Preferences(
+    val haptics: Boolean = true,
+    val keepAwake: Boolean = true,
+    val brightness: Float? = null,
+    val cursorSpeed: Float = 1f,
+    val scrollSpeed: Float = 1f,
+    val acceleration: Float = 0f,
+    val smoothing: Float = 1f,
+    val tapTime: Float = 1f,
+)

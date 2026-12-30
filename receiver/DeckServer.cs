@@ -228,7 +228,11 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 else if (type == "clipboard.put")
                 {
                     var text = ReadString(payload, "text", 100_000);
-                    if (text is not null) WindowsClipboard.SetText(text);
+                    if (text is not null)
+                    {
+                        clipboardText = text;
+                        WindowsClipboard.SetText(text);
+                    }
                     await session.Result(id, text is null ? "INVALID_CLIPBOARD" : null);
                 }
                 else if (type == "file.start")

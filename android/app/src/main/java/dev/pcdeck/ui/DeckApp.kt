@@ -84,6 +84,7 @@ import dev.pcdeck.data.DeckState
 import dev.pcdeck.data.DeckViewModel
 import dev.pcdeck.domain.DeckKey
 import dev.pcdeck.domain.Layout
+import dev.pcdeck.domain.Preferences
 import dev.pcdeck.domain.PairDetails
 import dev.pcdeck.domain.SavedPc
 import dev.pcdeck.domain.VolumeState
@@ -176,7 +177,7 @@ fun DeckApp(state: DeckState, model: DeckViewModel) {
                                     editMode, onConnect = { screen = Screen.Connect })
                                 Screen.Trackpad -> Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                                     if (state.settings.haptics) haptics.trackpad(pulse)
-                                })
+                                }, state.settings)
                                 Screen.Transfer -> TransferScreen(model)
                                 Screen.Connect -> ConnectScreen(state, model, onScan = { scanner = true }, onSelect = {
                                     if (state.active?.deviceId != it.deviceId || !ready) {
@@ -206,6 +207,8 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
     deckHeight: androidx.compose.ui.unit.Dp, editMode: Boolean, onConnect: () -> Unit) {
     val layout = state.layout
     val ready = state.connection == Connection.Ready
+    var sensitivityOpen by rememberSaveable { mutableStateOf(false) }
+    var sensitivity by remember(state.settings) { mutableStateOf(state.settings) }
     var editing by remember(state.active?.deviceId, layout?.page?.id) { mutableStateOf<EditSlot?>(null) }
     editing?.let { target ->
         QuickEdit(target, onClose = { editing = null }, onSave = model::quickEdit)
@@ -249,17 +252,70 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
             haptics.click()
         sent
     }
-    if (!editable && layout.keys.any { it.hasMenu() }) {
-        Text("Double-tap a ••• key for app shortcuts", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (!editable && layout.keys.any { it.hasMenu() }) "Double-tap a ••• key for app shortcuts" else "",
+            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.material3.IconButton(
+            modifier = Modifier.size(40.dp),
+            onClick = { sensitivityOpen = !sensitivityOpen },
+        ) { Text("⚙") }
     }
     if (!compact) {
         Box(
-            Modifier.fillMaxWidth().height(300.dp),
+            Modifier.fillMaxWidth().height(if (sensitivityOpen) 180.dp else 300.dp),
         ) {
             Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                 if (state.settings.haptics) haptics.trackpad(pulse)
+            }, sensitivity)
+        }
+        if (sensitivityOpen) SensitivityPanel(sensitivity,
+            onChange = { sensitivity = it },
+            onRelease = { model.preferences(sensitivity) },
+            onReset = {
+                sensitivity = sensitivity.copy(cursorSpeed = 1f, scrollSpeed = 1f,
+                    acceleration = 0f, smoothing = 1f, tapTime = 1f)
+                model.preferences(sensitivity)
             })
+    }
+}
+
+@Composable
+private fun SensitivityPanel(settings: Preferences, onChange: (Preferences) -> Unit,
+    onRelease: () -> Unit, onReset: () -> Unit) {
+    val rows = listOf(
+        "Cursor speed" to (settings.cursorSpeed to 0.5f..2.5f),
+        "Scroll speed" to (settings.scrollSpeed to 0.25f..3f),
+        "Acceleration" to (settings.acceleration to 0f..1f),
+        "Smoothing" to (settings.smoothing to 0f..2f),
+        "Tap time" to (settings.tapTime to 0.5f..1.5f),
+    )
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Panel {
+            rows.forEach { (name, pair) ->
+                val (value, range) = pair
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = value, onValueChange = { next ->
+                            onChange(when (name) {
+                                "Cursor speed" -> settings.copy(cursorSpeed = next)
+                                "Scroll speed" -> settings.copy(scrollSpeed = next)
+                                "Acceleration" -> settings.copy(acceleration = next)
+                                "Smoothing" -> settings.copy(smoothing = next)
+                                else -> settings.copy(tapTime = next)
+                            })
+                        },
+                        onValueChangeFinished = onRelease,
+                        valueRange = range,
+                        modifier = Modifier.weight(2f),
+                    )
+                    Text("${(value * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            TextButton(onClick = onReset) { Text("Reset") }
         }
     }
 }

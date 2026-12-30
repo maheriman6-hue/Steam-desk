@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import dev.pcdeck.domain.Preferences
 
 internal data class PointerPacket(
     val kind: String, val x: Int = 0, val y: Int = 0, val button: String? = null, val shift: Boolean = false,
@@ -65,6 +66,7 @@ internal fun Trackpad(
     supported: Boolean,
     onPointer: (PointerPacket) -> Boolean,
     onHaptic: (TrackpadPulse) -> Unit,
+    settings: Preferences = Preferences(),
 ) {
     val enabled = online && supported
     val send by rememberUpdatedState(onPointer)
@@ -95,8 +97,8 @@ internal fun Trackpad(
                 else -> false
             }
         }
-        .pointerInput(enabled, mode, density) {
-            if (enabled) trackTouches(mode, density, { send(it) }, { haptic(it) }, { holding = it })
+        .pointerInput(enabled, mode, density, settings) {
+            if (enabled) trackTouches(mode, density, settings, { send(it) }, { haptic(it) }, { holding = it })
         }
     val hint = when {
         !online -> "Connect to your PC to use the trackpad."
@@ -166,6 +168,7 @@ private fun TouchSurface(modifier: Modifier) {
 private suspend fun PointerInputScope.trackTouches(
     mode: TouchMode,
     density: Float,
+    settings: Preferences,
     send: (PointerPacket) -> Boolean,
     haptic: (TrackpadPulse) -> Unit,
     held: (Boolean) -> Unit,
@@ -186,7 +189,12 @@ private suspend fun PointerInputScope.trackTouches(
         var lastEventTime = SystemClock.elapsedRealtime()
 
         fun flush() {
-            val scale = if (twoFingers) 4f / density else 1.45f / density
+            val baseScale = if (twoFingers) 4f / density * settings.scrollSpeed
+                else 1.45f / density * settings.cursorSpeed
+            val speedDp = velocity.getDistance() / density
+            val accelerationGain = if (twoFingers) 1f else
+                1f + settings.acceleration * (speedDp / 24f).coerceIn(0f, 1f) * 1.5f
+            val scale = baseScale * accelerationGain
             val lead = if (twoFingers) Offset.Zero else velocity * 0.10f
             val packetX = pending + lead
             val x = if (twoFingers) detents(packetX.x * scale) else (packetX.x * scale).roundToInt().coerceIn(-512, 512)
@@ -227,8 +235,9 @@ private suspend fun PointerInputScope.trackTouches(
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = (now - lastEventTime).coerceIn(8L, 50L).toFloat()
                 lastEventTime = now
+                val smoothingWeight = (0.42f * settings.smoothing).coerceIn(0f, .84f)
                 val filtered = if (twoFingers) delta else
-                    smoothedDelta * 0.42f + delta * 0.58f
+                    smoothedDelta * smoothingWeight + delta * (1f - smoothingWeight)
                 smoothedDelta = filtered
                 velocity = if (twoFingers) Offset.Zero else velocity * 0.68f + filtered * (16f / elapsed) * 0.32f
                 if (!moved) {
@@ -248,7 +257,7 @@ private suspend fun PointerInputScope.trackTouches(
                 if (fingers.isEmpty()) {
                     finished = true
                     if (moved) flush()
-                    else if (event.changes.maxOf { it.uptimeMillis } - first.uptimeMillis < 350 &&
+                    else if (event.changes.maxOf { it.uptimeMillis } - first.uptimeMillis < 350 * settings.tapTime &&
                         abs(distance.x) < slop && abs(distance.y) < slop) {
                         val button = if (twoFingers) "right" else "left"
                         if (send(PointerPacket("click", button = button))) {

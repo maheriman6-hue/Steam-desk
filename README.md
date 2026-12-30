@@ -1,6 +1,6 @@
 # QuickDeck
 
-## QuickDeck 0.3.12
+## QuickDeck 0.3.13
 
 - Portrait phones show the live trackpad directly in the deck instead of extra Trackpad/Desktop buttons or a volume dial.
 - Trackpad and Desktop controls include a live PC keyboard field. Tapping the Desktop view focuses it and opens the Android keyboard immediately.
@@ -8,6 +8,8 @@
 - The PC keyboard opens automatically only while Windows has a text caret/focus.
 - PC clipboard text syncs to the phone clipboard. Phone clipboard text syncs to Windows.
 - Trackpad pointer-session closure no longer appears as device revocation.
+- Trackpad sensitivity panel with cursor, scroll, acceleration, smoothing, and tap time.
+- Clipboard sync with foreground service, selection menu, notification button, and resume sync.
 - Same-device reconnect uses the existing credential and returns the layout without authorization failure.
 - Ping interval is 60 seconds with 45-second authentication/layout grace.
 - Reconnect backoff starts at 2 seconds and reaches 30 seconds.
