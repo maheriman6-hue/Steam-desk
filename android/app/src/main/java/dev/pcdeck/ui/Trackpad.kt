@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.pcdeck.domain.Preferences
 
 internal data class PointerPacket(
@@ -187,6 +188,8 @@ private suspend fun PointerInputScope.trackTouches(
         var smoothedDelta = Offset.Zero
         var velocity = Offset.Zero
         var lastEventTime = SystemClock.elapsedRealtime()
+        val tapWindow = (350 * settings.tapTime).toLong()
+        val holdDelay = 120L
 
         fun flush() {
             val baseScale = if (twoFingers) 4f / density * settings.scrollSpeed
@@ -195,11 +198,12 @@ private suspend fun PointerInputScope.trackTouches(
             val accelerationGain = if (twoFingers) 1f else
                 1f + settings.acceleration * (speedDp / 24f).coerceIn(0f, 1f) * 1.5f
             val scale = baseScale * accelerationGain
-            val lead = if (twoFingers) Offset.Zero else velocity * 0.10f
-            val packetX = pending + lead
+            val prediction = if (twoFingers || speedDp < 4f) Offset.Zero else
+                velocity * (0.018f * (speedDp / 24f).coerceIn(0f, 1f))
+            val packetX = pending + prediction
             val x = if (twoFingers) detents(packetX.x * scale) else (packetX.x * scale).roundToInt().coerceIn(-512, 512)
-            val y = if (twoFingers) detents((pending.y + lead.y) * scale) else
-                ((pending.y + lead.y) * scale).roundToInt().coerceIn(-512, 512)
+            val y = if (twoFingers) detents((pending.y + prediction.y) * scale) else
+                ((pending.y + prediction.y) * scale).roundToInt().coerceIn(-512, 512)
             if (x == 0 && y == 0) return
             val sent = send(if (twoFingers) PointerPacket("scroll", x, y) else PointerPacket("move", x, y))
             pending = if (sent) pending - Offset(x / scale, y / scale) else Offset.Zero
@@ -219,7 +223,17 @@ private suspend fun PointerInputScope.trackTouches(
 
         try {
             do {
-                val event = awaitPointerEvent()
+                var event = withTimeoutOrNull(holdDelay) { awaitPointerEvent() }
+                if (event == null && !moved && !twoFingers && mode == TouchMode.Move &&
+                    !pressed && distance.getDistance() <= slop) {
+                    pressed = send(PointerPacket("down", button = "left"))
+                    held(pressed)
+                    if (pressed) haptic(TrackpadPulse.Grab)
+                    moved = true
+                    pending = distance
+                    event = awaitPointerEvent()
+                }
+                if (event == null) break
                 if (event.changes.any { it.isConsumed }) break
                 val fingers = event.changes.filter { it.pressed }
                 if (fingers.size >= 2 && !pressed && !twoFingers) {
@@ -252,12 +266,12 @@ private suspend fun PointerInputScope.trackTouches(
                         pending = distance
                     }
                 } else pending += filtered
-                if (moved && SystemClock.elapsedRealtime() - lastSend >= 16) flush()
+                if (moved && SystemClock.elapsedRealtime() - lastSend >= 8) flush()
                 event.changes.forEach { it.consume() }
                 if (fingers.isEmpty()) {
                     finished = true
                     if (moved) flush()
-                    else if (event.changes.maxOf { it.uptimeMillis } - first.uptimeMillis < 350 * settings.tapTime &&
+                    else if (event.changes.maxOf { it.uptimeMillis } - first.uptimeMillis < tapWindow &&
                         abs(distance.x) < slop && abs(distance.y) < slop) {
                         val button = if (twoFingers) "right" else "left"
                         if (send(PointerPacket("click", button = button))) {

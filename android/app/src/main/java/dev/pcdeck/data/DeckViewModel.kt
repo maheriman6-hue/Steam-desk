@@ -227,6 +227,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
         return true
     }
+
+    fun requestPcFiles(): Boolean {
+        if (mutable.value.connection != Connection.Ready) return false
+        return send(Envelope(type = "file.request", payload = buildJsonObject {}))
+    }
     fun dismissTextInput() { mutable.update { it.copy(textInputActive = false) } }
     fun dial(delta: Int? = null, push: Boolean = false, mute: Boolean = false) {
         if (mutable.value.connection != Connection.Ready) return

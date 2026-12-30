@@ -25,6 +25,10 @@ internal fun TransferScreen(model: DeckViewModel) {
             modifier = Modifier.fillMaxWidth(),
             onClick = { picker.launch(arrayOf("*/*")) },
         ) { Text("Send files from phone") }
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { model.requestPcFiles() },
+        ) { Text("Request files copied on PC") }
         Text("When files are copied on Windows, QuickDeck sends them to the phone Downloads/QuickDeck folder.")
     }
 }

@@ -295,8 +295,7 @@ private fun SensitivityPanel(settings: Preferences, onChange: (Preferences) -> U
         "Smoothing" to (settings.smoothing to 0f..2f),
         "Tap time" to (settings.tapTime to 0.5f..1.5f),
     )
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        Panel {
+    Panel {
             rows.forEach { (name, pair) ->
                 val (value, range) = pair
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -319,7 +318,6 @@ private fun SensitivityPanel(settings: Preferences, onChange: (Preferences) -> U
                 }
             }
             TextButton(onClick = onReset) { Text("Reset") }
-        }
     }
 }
 

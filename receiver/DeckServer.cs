@@ -300,6 +300,24 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                         await SendFile(session, id, paths[index]);
                     }
                 }
+                else if (type == "file.request")
+                {
+                    if (clipboardFiles.Length == 0 || offeredFiles.Count == 0)
+                    {
+                        await session.Result(id, "NO_FILES");
+                    }
+                    else
+                    {
+                        var offer = offeredFiles.Last();
+                        var paths = offer.Value;
+                        var files = paths.Select(path => new
+                        {
+                            name = Path.GetFileName(path),
+                            size = File.Exists(path) ? new FileInfo(path).Length : 0
+                        }).ToArray();
+                        await session.Send("file.offer", id, new { id = offer.Key, files });
+                    }
+                }
                 else if (type == "pointer")
                 {
                     if (session.Pointer.Handle(payload) is { } error) await session.Result(id, error);
