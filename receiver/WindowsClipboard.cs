@@ -6,8 +6,9 @@ namespace PCDeck;
 
 internal static class WindowsClipboard
 {
-    public static (string? Text, string[] Files) Read()
+    public static (bool Ok, string? Text, string[] Files) Read()
     {
+        bool ok = true;
         string? text = null;
         string[] files = [];
         var thread = new Thread(() =>
@@ -21,12 +22,12 @@ internal static class WindowsClipboard
                     files = drops.Cast<string>().ToArray();
                 }
             }
-            catch (Exception error) when (error is ExternalException or InvalidOperationException) { }
+            catch (Exception error) when (error is ExternalException or InvalidOperationException) { ok = false; }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
-        return (text, files);
+        return (ok, text, files);
     }
 
     public static void SetText(string text)

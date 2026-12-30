@@ -132,6 +132,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(pcs = it.pcs.filterNot { item -> item.deviceId == pc.deviceId }) }
         viewModelScope.launch { persistPcs(active?.deviceId, pc.deviceId) }
         QuickDeckBridge.stopService(getApplication())
+        pendingClipboard = null
     }
 
     fun pair(details: PairDetails) {
@@ -154,6 +155,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectPc() {
         resetConnection()
         active = null
+        pendingClipboard = null
         mutable.update { it.copy(active = null, layout = null, feedback = emptyMap(), notice = null) }
         QuickDeckBridge.stopService(getApplication())
     }
@@ -166,11 +168,30 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun notice(value: String?) { mutable.update { it.copy(notice = value) } }
-    fun sendClipboard(text: String): Boolean =
-        mutable.value.connection == Connection.Ready &&
-        send(Envelope(type = "clipboard.put", payload = buildJsonObject { put("text", text.take(100_000)) }))
+    private var pendingClipboard: String? = null
+    fun sendClipboard(text: String): Boolean {
+        val clean = text.take(100_000)
+        if (clean.isEmpty()) return false
+        if (active == null && pairing == null) {
+            pendingClipboard = null
+            return false
+        }
+        if (mutable.value.connection != Connection.Ready) {
+            pendingClipboard = clean
+            return false
+        }
+        if (send(Envelope(type = "clipboard.put", payload = buildJsonObject { put("text", clean) }))) {
+            lastSyncedClipboard = clean
+            pendingClipboard = null
+            return true
+        }
+        pendingClipboard = clean
+        return false
+    }
+    fun hasPendingClipboard(): Boolean = pendingClipboard != null
 
     fun receiveClipboard(text: String) {
+        pendingClipboard = null
         val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
         lastAppliedClipboard = text
         lastSyncedClipboard = text
@@ -603,6 +624,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         if (stableReset?.isActive != true) stableReset = viewModelScope.launch {
             delay(30_000)
             retryIndex = 0
+        }
+        pendingClipboard?.let { text ->
+            pendingClipboard = null
+            sendClipboard(text)
         }
         if (mutable.value.connection == Connection.Ready) return
         mutable.update { it.copy(connection = Connection.Ready, notice = null) }

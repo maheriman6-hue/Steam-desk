@@ -8,6 +8,7 @@ object QuickDeckBridge {
     private var model: DeckViewModel? = null
     fun attach(viewModel: DeckViewModel) { model = viewModel }
     fun sendClipboard(text: String): Boolean = model?.sendClipboard(text) == true
+    fun hasPendingClipboard(): Boolean = model?.hasPendingClipboard() == true
     fun disconnectPc() { model?.disconnectPc() }
     fun startService(context: Context) {
         val intent = Intent(context, QuickDeckService::class.java)

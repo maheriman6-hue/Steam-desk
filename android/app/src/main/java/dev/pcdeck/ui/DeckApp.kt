@@ -258,20 +258,20 @@ private fun DeckScreen(state: DeckState, model: DeckViewModel, haptics: DeckHapt
             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        androidx.compose.material3.IconButton(
+        if (!compact) androidx.compose.material3.IconButton(
             modifier = Modifier.size(40.dp),
             onClick = { sensitivityOpen = !sensitivityOpen },
         ) { Text("⚙") }
     }
     if (!compact) {
         Box(
-            Modifier.fillMaxWidth().height(if (sensitivityOpen) 180.dp else 300.dp),
+            Modifier.fillMaxWidth().height(if (sensitivityOpen && !compact) 180.dp else 300.dp),
         ) {
             Trackpad(ready, state.trackpadSupported, model::pointer, { pulse ->
                 if (state.settings.haptics) haptics.trackpad(pulse)
             }, sensitivity)
         }
-        if (sensitivityOpen) SensitivityPanel(sensitivity,
+        if (sensitivityOpen && !compact) SensitivityPanel(sensitivity,
             onChange = { sensitivity = it },
             onRelease = { model.preferences(sensitivity) },
             onReset = {

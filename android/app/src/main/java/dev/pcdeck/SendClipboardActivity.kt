@@ -18,7 +18,10 @@ class SendClipboardActivity : Activity() {
         val text = getSystemService(ClipboardManager::class.java)
             .primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
         val sent = text.isNotEmpty() && QuickDeckBridge.sendClipboard(text)
-        Toast.makeText(this, if (sent) "Sent to PC" else "Not connected", Toast.LENGTH_SHORT).show()
+        val pending = text.isNotEmpty() && !sent && QuickDeckBridge.hasPendingClipboard()
+        Toast.makeText(this,
+            if (sent) "Sent to PC" else if (pending) "Will send when connected" else "Not connected",
+            Toast.LENGTH_SHORT).show()
         finish()
     }
 }

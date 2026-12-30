@@ -55,6 +55,7 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
     public async Task RefreshClipboard()
         {
             var snapshot = WindowsClipboard.Read();
+            if (!snapshot.Ok) return;
             if (snapshot.Text != clipboardText)
             {
                 clipboardText = snapshot.Text;
@@ -227,8 +228,9 @@ internal sealed class DeckServer(DeckStore store, Pairing pairing, Func<string, 
                 else if (type == "dial") await Dial(session, id, payload);
                 else if (type == "clipboard.put")
                 {
-                    var text = ReadString(payload, "text", 100_000);
-                    if (text is not null)
+                    var text = payload.TryGetProperty("text", out var textValue) &&
+                        textValue.ValueKind == JsonValueKind.String ? textValue.GetString() : null;
+                    if (text is { Length: > 0 })
                     {
                         clipboardText = text;
                         WindowsClipboard.SetText(text);
